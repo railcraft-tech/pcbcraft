@@ -1,6 +1,6 @@
 //! What a disturbance at a connector does to the circuit behind it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,11 +12,12 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{clamp_notes, expect_schema, named, Expected};
+use super::cases::{self, judge, Case, Judged};
+use super::over_time::{datasheet_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs, WHOLE_BURST};
-use crate::circuit::spec::{with_circuit, CircuitSpec};
+use crate::circuit::spec::{with_circuit, CircuitSpec, Corner};
 use crate::circuit::{Circuit, TEST_LIMIT};
 use crate::ports::{CircuitSimulator, Finding, Held};
 
@@ -25,6 +26,9 @@ pub struct PortImmunity;
 /// A value that moves by less than this share between the first and the last
 /// pulse of a burst does not grow with the burst.
 const DRIFT: f64 = 0.01;
+
+/// Of the charge of a pulse. A diode that takes less hardly conducts.
+const LEAST_SHARE: f64 = 0.01;
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -71,7 +75,7 @@ struct Event {
     pin: String,
     supply: SupplyArgs,
     limits: Vec<(String, Expected)>,
-    circuit: Arc<Circuit>,
+    corners: Arc<Vec<Corner>>,
     /// What the circuit does not know.
     notes: Vec<String>,
 }
@@ -271,7 +275,8 @@ impl Spec {
     }
 
     fn events(self, graph: &NetGraph) -> Result<Vec<Event>> {
-        let circuit = Arc::new(self.circuit.circuit(graph)?);
+        let corners = Arc::new(self.circuit.corners(graph)?);
+        let circuit = &corners[0].circuit;
         let net = |pin: &str| net_of(graph, pin).map_err(|err| anyhow::anyhow!("port: {err}"));
         let back = match &self.port.back {
             Some(pin) => net(pin)?,
@@ -284,7 +289,7 @@ impl Spec {
             self.port.pin,
             nets[0]
         );
-        let notes = self.circuit.notes(&circuit);
+        let notes = self.circuit.notes(circuit);
         let events = self.events.into_iter().map(|(name, args)| {
             let limits = self.expect.iter().filter(|(_, limit)| limit.is_for(&name));
             let limits = limits.map(|(name, limit)| (name.clone(), limit.expected.clone()));
@@ -296,7 +301,7 @@ impl Spec {
                 pin: self.port.pin.clone(),
                 supply: self.port.supply.clone(),
                 limits: limits.collect(),
-                circuit: Arc::clone(&circuit),
+                corners: Arc::clone(&corners),
                 // Any of the events may be skipped, so each says it.
                 notes: notes.clone(),
                 name,
@@ -321,21 +326,44 @@ impl Event {
         let runs = events.iter().map(|what| {
             let is_only = events.len() == 1;
             let name = if is_only { String::new() } else { told(what) };
-            Ok((name, self.result(simulator, what)?))
+            let ask = |circuit: &Circuit| self.result(simulator, circuit, what);
+            Ok((name, cases::over_time(&self.corners, ask)?))
         });
-        let runs: Vec<(String, Transient)> = runs.collect::<Result<_>>()?;
-        for (what, (run, result)) in events.iter().zip(&runs) {
+        let runs: Vec<(String, Vec<(Case, Transient)>)> = runs.collect::<Result<_>>()?;
+        // For each limit the curve of each sign.
+        let mut curves: Vec<Vec<(String, &Transient)>> = vec![Vec::new(); self.limits.len()];
+        for (what, (run, cases)) in events.iter().zip(&runs) {
             // With both signs each text says for which it is.
             let sign = match run.is_empty() {
                 true => String::new(),
                 false => format!("{run}: "),
             };
-            notes.extend(clamp_notes(result).iter().map(|own| format!("{sign}{own}")));
-            for (name, expected) in &self.limits {
-                let line = expected.line(name, result);
-                let line = line.with_context(|| name.clone())?;
-                let own = std::iter::once(&line.name).chain(&line.notes);
-                notes.extend(own.map(|own| format!("{sign}{own}")));
+            let mut told_of = BTreeSet::new();
+            for ((name, expected), curves) in self.limits.iter().zip(&mut curves) {
+                let lines = cases.iter();
+                let lines = lines.map(|(case, result)| Ok((case, expected.bounds(name, result)?)));
+                let lines: Result<Vec<_>> = lines.collect();
+                let Judged { line, shown } = judge(lines.with_context(|| name.clone())?);
+                let (case, result) = &cases[shown];
+                let label = [run.as_str(), case.name()];
+                let label: Vec<&str> = label.into_iter().filter(|own| !own.is_empty()).collect();
+                curves.push((label.join(", "), result));
+                if told_of.insert(shown) {
+                    let own = datasheet_notes(result).into_iter();
+                    let own = own.chain(share_note(result, &self.nets[0]));
+                    let with = match case.name() {
+                        "" => String::new(),
+                        corner => format!("with {corner}: "),
+                    };
+                    notes.extend(own.map(|own| format!("{sign}{with}{own}")));
+                }
+                notes.push(format!("{sign}{}", line.name));
+                for own in line.notes.iter().map(|own| format!("{sign}{own}")) {
+                    // Two limits often have the same to say of a clamp.
+                    if !notes.contains(&own) {
+                        notes.push(own);
+                    }
+                }
                 findings.extend(line.details.into_iter().map(|own| Finding {
                     text: format!("{sign}{}", own.text),
                     ..own
@@ -356,9 +384,9 @@ impl Event {
             Disturbance::Discharge { .. } => Scale::Logarithmic,
             _ => Scale::Linear,
         };
-        let limits = self.limits.iter();
-        let charts = limits.map(|(name, expected)| {
-            let chart = expected.chart(&format!("{title}: {name}"), &runs, scale);
+        let limits = self.limits.iter().zip(&curves);
+        let charts = limits.map(|((name, expected), curves)| {
+            let chart = expected.chart(&format!("{title}: {name}"), curves, scale);
             chart.with_context(|| name.clone())
         });
         let charts: Vec<Option<Chart>> = charts.collect::<Result<_>>()?;
@@ -372,8 +400,13 @@ impl Event {
         })
     }
 
-    fn result(&self, simulator: &dyn CircuitSimulator, what: &Disturbance) -> Result<Transient> {
-        let mut circuit = Circuit::clone(&self.circuit);
+    fn result(
+        &self,
+        simulator: &dyn CircuitSimulator,
+        circuit: &Circuit,
+        what: &Disturbance,
+    ) -> Result<Transient> {
+        let mut circuit = circuit.clone();
         let [net, back] = &self.nets;
         let args = circuit.disturb([net, back], what, self.time, &self.supply)?;
         circuit.transient(simulator, &args, TEST_LIMIT)
@@ -408,6 +441,21 @@ fn told(what: &Disturbance) -> String {
             format!("{} {pulses} pulses{through}", volts(*own))
         }
     }
+}
+
+/// A clamp may be there and take nothing, because something behind it conducts at a
+/// lower voltage. Every clamp is named, and every other diode that takes a part.
+fn share_note(result: &Transient, port: &str) -> Option<String> {
+    let shares = result.shares_of_diodes(port).into_iter();
+    let shares =
+        shares.filter(|(_, diode, share)| diode.breakdown.is_some() || *share >= LEAST_SHARE);
+    let told: Vec<String> = shares
+        .map(|(name, _, share)| match share < LEAST_SHARE {
+            true => format!("{name} takes less than 1 %"),
+            false => format!("{name} takes {:.0} %", 100.0 * share.min(1.0)),
+        })
+        .collect();
+    (!told.is_empty()).then(|| format!("of the charge that comes in, {}", told.join(", ")))
 }
 
 /// A burst comes into a line of signals as hard as the cable in the clamp lets it,

@@ -511,9 +511,8 @@ fn only_what_a_script_names_itself_lies_beside_the_board() {
     assert!(said.contains(&own.join("emitted.txt").display().to_string()));
     assert!(own.join("emitted.txt").is_file() && dir.join("own.txt").is_file());
     assert!(!dir.join("emitted.txt").exists());
-    // Git leaves the folder out, itself included.
-    let ignored = std::fs::read_to_string(own.join(".gitignore")).unwrap();
-    assert_eq!(ignored, "*\n");
+    let ignored = std::fs::read_to_string(dir.join(".pcbcraft/.gitignore")).unwrap();
+    assert!(ignored.contains("/output/\n"), "{ignored}");
     run_into(Some("pictures"));
     for name in ["own.txt", "emitted.txt"] {
         assert!(dir.join("pictures").join(name).is_file(), "{name}");
@@ -1833,6 +1832,11 @@ fn a_place_for_a_part_is_one_that_a_move_takes() {
         let d = board().draft();
         d.unroute(#{ part: "R1" });
         let found = d.find_place("R1", #{ near: [20, 17], rotation: [0, 90], count: 2 });
+        let told = d.find_place("R1", #{ over_tracks: true, reach: #{ width: 0.25, diameter: 0.6, drill: 0.3 }, count: 1 });
+        let place = told.places[0];
+        if place.ways.is_empty() || place.crosses.len() != 0 { throw place.to_json(); }
+        try { d.find_place("R1", #{ reach: #{ net: "SIG" } }); throw "a net is no way"; }
+        catch (err) { if !`${err}`.contains("without net") { throw err; } }
         emit([found.places.len(), 2]);
         for place in found.places {
             let trial = d;
@@ -1937,6 +1941,45 @@ fn a_moved_part_is_seen_by_every_question() {
         emit([[there.part("R1").side, there.pad("R1", 1).layers], ["back", ["B.Cu"]]]);
         "#,
         11,
+    );
+}
+
+#[test]
+fn tracks_and_drawn_lines_say_where_they_end_on_a_draft_too() {
+    let dir = board();
+    let path = dir.join("board.kicad_pcb");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (text, end) = text.split_at(text.rfind(')').unwrap());
+    let line = r#"(gr_line (start 12 13) (end 12 15.5) (stroke (width 0.15)) (layer "Dwgs.User") (uuid "line"))"#;
+    std::fs::write(&path, format!("{text}{line}{end}")).unwrap();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let gnd = b.shapes(#{ net: "GND", source: "track" })[0];
+        emit([gnd.ends, [[24.825, 20.0], [26.0, 22.0]]]);
+        // All that comes after the old track moves to another place in the list.
+        d.unroute("SIG");
+        d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, angle: "free", points: [[19.175, 20], [19.175, 17], [23.175, 17]] });
+        let now = d.as_board();
+        let same = now.shapes(#{ net: "GND", source: "track" })[0];
+        emit([[same.id, same.ends], [gnd.id, gnd.ends]]);
+        let via = |board| board.shapes(#{ net: "GND", source: "via" }).map(|one| one.id);
+        emit([via.call(now), via.call(b)]);
+        emit([now.nearest("GND", [26, 22], #{ source: "via" })[0].id, via.call(b)[0]]);
+        let added = now.shapes(#{ net: "SIG", source: "track" });
+        emit([added.map(|one| one.id), [(), ()]]);
+        emit([added.map(|one| one.ends), [[[19.175, 20.0], [19.175, 17.0]], [[19.175, 17.0], [23.175, 17.0]]]]);
+        for board in [b, now] {
+            let line = board.shapes(#{ source: "graphic", layer: "Dwgs.User" })[0];
+            emit([[line.id, line.ends, line.segments], ["line", [[12.0, 13.0], [12.0, 15.5]], ()]]);
+        }
+        let edge = b.shapes(#{ source: "edge" })[0];
+        emit([[edge.ends, edge.segments.len()], [(), 4]]);
+        emit([edge.segments[0], #{ kind: "line", from: [10.0, 10.0], to: [40.0, 10.0] }]);
+        "#,
+        10,
     );
 }
 
@@ -3032,12 +3075,49 @@ fn ngspice_finds_what_is_known() {
         emit([t.at("out", "0.15ms"), 1.8 - 0.727]);
         c.set("V1", #{ step: [0, -12], rise: "1ms" });
         if c.transient(#{ time: "2ms" }).signal("out").min < -0.01 { throw "it conducts backwards"; }
+        // A capacitor that loses by the voltage: 7.5 uC bring it to 10 V, and 11.25 uC to
+        // 20 V. What went in comes out again.
+        let c = circuit();
+        c.capacitor("bent", ["v", "GND"], #{ value: "1uF", keeps: #{ "20V": 0.25, "0V": 1, "10V": 0.5 }, esr: 0 });
+        c.resistor("leak", ["v", "GND"], "1G");
+        c.current("I1", ["GND", "v"], #{ points: [[0, 0], ["1us", "1mA"], ["15ms", "1mA"], ["15.002ms", "-1mA"]] });
+        let t = c.transient(#{ time: "40ms" });
+        emit([t.crossings("v", 10)[0].time, 7.5e-3]);
+        emit([t.crossings("v", 20)[0].time, 11.25e-3]);
+        emit([t.crossings("v", 10)[1].time, 22.5e-3]);
+        emit([t.crossings("v", -10)[0].time, 37.5e-3]);
+        // It may begin with a voltage, and then has the charge of it.
+        let c2 = c;
+        c2.set("bent", #{ start: 10 });
+        c2.set("I1", #{ value: "1mA" });
+        emit([c2.transient(#{ time: "10ms" }).crossings("v", 20)[0].time, 3.75e-3]);
+        // Over frequency it is as it is at its voltage: 0.25 uF at 20 V, 0.75 uF at 5 V.
+        c.remove("I1");
+        c.voltage("V1", ["far", "GND"], 20);
+        c.resistor("R1", ["far", "v"], "1M");
+        let at = #{ from: 1000, to: 1001 };
+        emit([c.impedance("v", at).max.ohm, 1.0 / (6.2831853 * 1000.0 * 0.25e-6)]);
+        c.set("V1", #{ value: 5 });
+        emit([c.impedance("v", at).max.ohm, 1.0 / (6.2831853 * 1000.0 * 0.75e-6)]);
+        // Something that has no voltage across it is named.
+        c.capacitor("idle", ["v", "other"], #{ value: "1nF", keeps: #{ "0V": 1, "10V": 0.5 }, esr: 0 });
+        c.resistor("R2", ["other", "v"], "1M");
+        c.impedance("v", at);
+        c.set("V1", #{ value: 0 });
+        try { c.impedance("v", at); throw "it took capacitors without a voltage"; }
+        catch (err) { if !`${err.message}`.contains("bent, idle would count in full") { throw err; } }
         "#,
     );
     let gap = "- no ESR: C1\n";
     assert_eq!(outcome.notes.matches(gap).count(), 1, "{}", outcome.notes);
+    for note in [
+        "- the voltage goes beyond the 20 V up to which the capacitance is known: bent.",
+        "- no voltage across it at rest, so all of its capacitance: idle\n",
+    ] {
+        assert!(outcome.notes.contains(note), "{}", outcome.notes);
+    }
     let items = emitted(outcome);
-    assert_eq!(items.len(), 18);
+    assert_eq!(items.len(), 25);
     for (index, item) in items.iter().enumerate() {
         let pair = data(item);
         let (found, wanted) = (pair[0].as_f64().unwrap(), pair[1].as_f64().unwrap());
@@ -3057,9 +3137,12 @@ fn ngspice_does_not_give_up_on_a_pulse() {
         let given_up = [];
         for level in [["surge", "2kV"], ["esd", "8kV"], ["burst", "4kV"]] { for farads in [1e-9, 1e-7] {
         for henries in [0.05e-9, 0.3e-9, 0.7e-9, 3e-9] { for supply in [(), 18] { for turned in [false, true] { for both in [false, true] {
+        for keeps in [(), #{ "0V": 1, "10V": 0.6, "25V": 0.2 }] {
+            // What is lost under voltage matters where there is one.
+            if keeps != () && supply == () { continue; }
             let c = circuit();
             c.capacitor("C1", ["VIN", "GND"], #{ value: farads, esr: "5mΩ", esl: "1nH" });
-            c.capacitor("C2", ["VIN", "GND"], #{ value: "500nF", esr: "5mΩ", esl: "1nH" });
+            c.capacitor("C2", ["VIN", "GND"], #{ value: "500nF", keeps: keeps, esr: "5mΩ", esl: "1nH" });
             let clamp = #{ breakdown: 26.7, clamp: 38.9, clamp_at: 5.1 };
             if both { clamp.both_ways = true; } else { clamp.forward = 0.9; clamp.at = 1; }
             c.diode("D1", ["foot", "VIN"], clamp);
@@ -3067,12 +3150,12 @@ fn ngspice_does_not_give_up_on_a_pulse() {
             let what = #{ kind: level[0], level: level[1], turned: turned };
             if supply != () { what.supply = supply; }
             // A whole burst takes some seconds, so only a few circuits get one.
-            if level[0] == "burst" && (henries > 0.1e-9 || turned) { what.pulses = 3; }
+            if level[0] == "burst" && (henries > 0.1e-9 || turned || keeps != ()) { what.pulses = 3; }
             if both { c.resistor("leak", ["VIN", "GND"], "1M"); }
             let look = c.disturb(["VIN", "GND"], what);
             try { c.transient(#{ time: look.time, step: look.step }); }
-            catch (err) { given_up.push([level[0], farads, henries, supply, turned, both, err.message]); }
-        } } } } } }
+            catch (err) { given_up.push([level[0], farads, henries, supply, turned, both, keeps, err.message]); }
+        } } } } } } }
         emit(given_up);
         "#,
     );

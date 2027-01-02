@@ -209,6 +209,22 @@ fn ngspice_disturbs_a_port() {
         "events": { "touch": { "kind": "esd", "level": "4kV" } },
         "expect": { "pin": { "signal": "pin", "max": "1V" } }
     });
+    // A chip that clamps at a lower voltage takes the pulse, and the clamp nothing.
+    let notes = |spec: &Value| run(spec).1["tests"][0]["notes"].to_string();
+    let alone = notes(&spec);
+    assert!(
+        alone.contains("4 kV: of the charge that comes in, tvs takes 100 %"),
+        "{alone}"
+    );
+    let mut chip = spec.clone();
+    chip["parts"]["chip"] = json!({ "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 3, "clamp": 4, "clamp_at": 20 });
+    let beside = notes(&chip);
+    assert!(
+        beside.contains("4 kV: of the charge that comes in, chip takes "),
+        "{beside}"
+    );
+    assert!(beside.contains("tvs takes less than 1 %"), "{beside}");
+
     let mut peaks = Vec::new();
     for henries in ["0.5nH", "2nH", "5nH"] {
         spec["parts"]["loop"]["value"] = henries.into();
@@ -221,6 +237,22 @@ fn ngspice_disturbs_a_port() {
         peaks[1] > 1.5 * peaks[0] && peaks[2] > 1.5 * peaks[1],
         "{peaks:?}"
     );
+
+    // What a clamp carries without the pulse is no part of its charge: 5 V over 1 Ω.
+    let apart = json!({
+        "project": "board.kicad_pro",
+        "port": { "pin": "R2.2" },
+        "parts": {
+            "load": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": 50 },
+            "rail": { "kind": "voltage", "nets": ["5V_OUT", "GND"], "value": 5 },
+            "limit": { "kind": "resistor", "nets": ["5V_OUT", "led"], "value": 1 },
+            "led": { "kind": "diode", "nets": ["led", "GND"], "forward": 0.9, "at": 1 }
+        },
+        "events": { "touch": { "kind": "esd", "level": "4kV" } },
+        "expect": { "pin": { "signal": "GPIO1", "max": "1V" } }
+    });
+    let own = notes(&apart);
+    assert!(!own.contains("led takes 1"), "{own}");
 
     // The generators alone: open, shorted, and with both signs.
     let alone = |ohms: Value, event: Value, limit: Value| {
@@ -331,6 +363,181 @@ fn ngspice_disturbs_a_port() {
     let open = lowest(json!({ "kind": "dip", "for": "1ms", "open": true }));
     assert!(shorted.abs() < 0.05, "{shorted}");
     assert!((open - 4.0).abs() < 0.05, "{open}");
+}
+
+/// 4 A into a clamp of 6 V and 1 Ω whose datasheet ends at 2 A: 10 V on a straight
+/// line, 8 V when it stays flat from there on, and 12 V when it is twice as steep.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_says_when_a_limit_depends_on_what_nobody_knows() {
+    let project = Project::new("open");
+    let run = |limit: &str, series: Value| {
+        let (code, report) = project.run_as(
+            "Simulation",
+            json!({
+                "project": "board.kicad_pro",
+                "parts": {
+                    "pulse": { "kind": "current", "nets": ["GND", "in"], "step": [0, 4], "at": "1us", "rise": "1us" },
+                    "series": { "kind": "resistor", "nets": ["in", "GPIO1"], "value": series },
+                    "bias": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "100kΩ" },
+                    "tvs": { "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 6, "clamp": 8, "clamp_at": 2 }
+                },
+                "time": "10us",
+                "expect": { "pin": { "signal": "in", "max": limit } }
+            }),
+        );
+        let test = &report["tests"][0];
+        let notes = test["notes"].to_string();
+        let finding = report["findings"][0].clone();
+        (code, test["noResult"] == true, notes, finding)
+    };
+    let (code, is_open, notes, _) = run("13V", json!(0));
+    assert_eq!((code, is_open), (Some(0), false), "{notes}");
+    assert!(notes.contains("no other answer with tvs flat"), "{notes}");
+    let (code, is_open, _, finding) = run("7V", json!(0));
+    assert_eq!((code, is_open), (Some(1), false), "{finding}");
+    assert!((finding["value"].as_f64().unwrap() - 10.0).abs() < 0.01);
+    for limit in ["9V", "11V"] {
+        let (code, is_open, _, finding) = run(limit, json!(0));
+        let text = finding["message"].as_str().unwrap();
+        assert_eq!((code, is_open), (Some(1), true), "{text}");
+        assert!(
+            text.starts_with("nobody knows: in is 12 V at ")
+                && text.contains("but not with tvs flat"),
+            "{text}"
+        );
+    }
+    // With 1 Ω to 2 Ω before it 14 V to 18 V are on a straight line.
+    let range = || json!(["1Ω", "2Ω"]);
+    let (code, _, notes, _) = run("30V", range());
+    assert_eq!(code, Some(0), "{notes}");
+    assert!(
+        notes.contains("the worst of 2 cases, with series 2Ω"),
+        "{notes}"
+    );
+    let (_, is_open, _, finding) = run("16.5V", range());
+    let text = finding["message"].as_str().unwrap();
+    assert!(
+        is_open && text.contains("given as a range decide"),
+        "{text}"
+    );
+}
+
+/// Run with `make test-spice`. 6 A into two clamps of 5 V and 1 Ω, and 4 V and 2 Ω,
+/// whose datasheets end at 1 A: the first takes 3.67 A when both go on in a straight
+/// line, and 5 A when only its own voltage stays flat.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_tries_clamps_beyond_their_datasheets_in_every_mixture() {
+    let project = Project::new("mixture");
+    let clamp = |breakdown: u32| {
+        json!({ "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1,
+                "breakdown": breakdown, "clamp": 6, "clamp_at": 1 })
+    };
+    let run = |limit: &str| {
+        let (_, report) = project.run_as(
+            "Simulation",
+            json!({
+                "project": "board.kicad_pro",
+                "parts": {
+                    "pulse": { "kind": "current", "nets": ["GND", "GPIO1"], "step": [0, 6], "at": "1us", "rise": "1us" },
+                    "bleed": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "100kΩ" },
+                    "D1": clamp(5),
+                    "D2": clamp(4)
+                },
+                "time": "10us",
+                "expect": { "share": { "signal": "I(D1)", "min": limit } }
+            }),
+        );
+        (report["tests"][0].clone(), report["findings"].to_string())
+    };
+    let (open, text) = run("-4A");
+    assert_eq!(open["noResult"], true, "{text}");
+    assert!(text.contains("with D1 flat and D2"), "{text}");
+    let (held, text) = run("-7A");
+    assert_eq!(held["status"], "passed", "{held} {text}");
+}
+
+/// Run with `make test-spice`. A limit says what it found by itself, and nobody knows
+/// more of a clamp than that its voltage still rises.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_judges_every_limit_and_every_trial_by_itself() {
+    let project = Project::new("by-itself");
+    let run = |parts: Value, time: &str, expect: Value| {
+        let (code, report) = project.run_as(
+            "Simulation",
+            json!({ "project": "board.kicad_pro", "parts": parts, "time": time, "expect": expect }),
+        );
+        (code, report["tests"][0].clone(), report["findings"].clone())
+    };
+    // A supply of 4 V to 6 V misses one of the limits at each end.
+    let (_, test, findings) = run(
+        json!({
+            "supply": { "kind": "voltage", "nets": ["GPIO1", "GND"], "value": [4, 6] },
+            "load": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "1kΩ" }
+        }),
+        "1ms",
+        json!({ "rail": { "signal": "GPIO1", "min": "4.5V", "max": "5.5V" } }),
+    );
+    let text = findings.to_string();
+    assert_eq!(test["noResult"], true, "{test}");
+    assert!(
+        text.contains("below 4.5 V") && text.contains("above 5.5 V"),
+        "{text}"
+    );
+
+    // 20 A into a clamp of 10 V and 0.2 Ω up to 10 A, beside 1 mF.
+    let (code, test, findings) = run(
+        json!({
+            "pulse": { "kind": "current", "nets": ["GND", "GPIO1"], "step": [0, 20], "at": "1us", "rise": "1us" },
+            "bleed": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "10kΩ" },
+            "hold": { "kind": "capacitor", "nets": ["GPIO1", "GND"], "value": "1mF", "esr": 0 },
+            "tvs": { "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 10, "clamp": 12, "clamp_at": 10 }
+        }),
+        "1.15ms",
+        json!({ "pin": { "signal": "GPIO1", "max": "15V" } }),
+    );
+    assert_eq!(code, Some(0), "{test}");
+    assert!(
+        findings
+            .to_string()
+            .contains("with tvs twice as steep beyond the datasheet: "),
+        "{test} {findings}"
+    );
+}
+
+/// Run with `make test-spice`. Nothing but the capacitors gives the net a voltage at
+/// the first moment, and they have no resistance.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_takes_any_number_of_capacitors_with_a_curve() {
+    let project = Project::new("curves");
+    let hold = json!({ "kind": "capacitor", "nets": ["GPIO1", "GND"], "value": "10uF", "esr": 0,
+                       "keeps": { "0V": 1, "10V": 0.5 } });
+    let mut parts = json!({
+        "supply": { "kind": "voltage", "nets": ["in", "GND"], "step": [0, 5], "at": "1us", "rise": "1us" },
+        "wire": { "kind": "resistor", "nets": ["in", "GPIO1"], "value": "1Ω" }
+    });
+    for name in ["Ca", "Cb", "Cc", "Cd"] {
+        parts[name] = hold.clone();
+    }
+    let started = std::time::Instant::now();
+    let (code, report) = project.run_as(
+        "Simulation",
+        json!({
+            "project": "board.kicad_pro",
+            "parts": parts,
+            "time": "41us",
+            "expect": { "rail": { "signal": "GPIO1", "max": "1V", "to": "41us" } }
+        }),
+    );
+    assert!(started.elapsed().as_secs() < 30, "{report}");
+    assert_eq!(code, Some(1), "{report}");
+    // 40 µF alone would be at 3.16 V after one time constant, and with the curve they
+    // hold less.
+    let volts = report["findings"][0]["value"].as_f64().unwrap();
+    assert!((3.2..3.7).contains(&volts), "{report}");
 }
 
 /// Run with `make test-spice`. The filter is that of a review, which calculated

@@ -238,13 +238,15 @@ mod tests {
 
     fn text(board: &str, id: &str) -> Text {
         let mut prints = prints(board).into_iter();
-        prints.find(|print| print.id == id).unwrap().text.unwrap()
+        let own = prints.find(|print| print.has_id(id));
+        own.unwrap().text.unwrap()
     }
 
     #[test]
     fn a_board_lists_its_texts_and_free_lines_but_not_its_edge() {
         let prints = prints(BOARD);
-        let ids: Vec<&str> = prints.iter().map(|print| print.id.as_str()).collect();
+        let ids = prints.iter().filter_map(|print| print.id.as_deref());
+        let ids: Vec<&str> = ids.collect();
         assert_eq!(ids, ["ref", "value", "note", "line"]);
         assert_eq!(prints[0].part.as_deref(), Some("R3"));
         let reference = prints[0].text.as_ref().unwrap();
@@ -257,6 +259,14 @@ mod tests {
         assert_eq!(prints[0].shapes.len(), 1);
         assert!(prints[1].text.as_ref().unwrap().is_hidden && prints[1].shapes.is_empty());
         assert!(prints[3].text.is_none());
+    }
+
+    #[test]
+    fn a_text_that_the_file_gives_no_id_is_listed_without_one() {
+        let prints = prints(&BOARD.replacen(" (uuid \"ref\")", "", 1));
+        assert_eq!(prints.len(), 4);
+        assert_eq!((&prints[0].id, prints[1].has_id("value")), (&None, true));
+        assert_eq!(prints[0].text.as_ref().unwrap().words, "R3");
     }
 
     #[test]
@@ -323,6 +333,8 @@ mod tests {
             across: Align::Start,
             down: Align::Centre,
             is_mirrored: true,
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         };

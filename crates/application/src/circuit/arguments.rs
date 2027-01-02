@@ -2,12 +2,14 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_domain::circuit::{
-    read, read_written, Breakdown, Channel, Diode, Drive, Element, GateCharge, Mosfet, Unit,
+    read, read_written, Beyond, BiasCurve, Breakdown, Channel, Diode, Drive, Element, GateCharge,
+    Mosfet, Unit,
 };
 use pcbcraft_domain::electrical::{is_bead_value, passive_kind, Kind};
 use pcbcraft_domain::names::{letters, unknown};
-use pcbcraft_domain::parts::schematic_ohms;
 use serde_json::{json, Map, Value};
+
+use super::run::short;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartKind {
@@ -55,10 +57,10 @@ impl PartKind {
 
     fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::Resistor => &["value"],
-            Self::Capacitor => &["value", "esr", "esl", "start"],
-            Self::Inductor => &["value", "resistance", "start"],
-            Self::Bead => &["value", "resistance"],
+            Self::Resistor => &["value", "keeps"],
+            Self::Capacitor => &["value", "keeps", "esr", "esl", "start"],
+            Self::Inductor => &["value", "keeps", "resistance", "start"],
+            Self::Bead => &["value", "keeps", "resistance"],
             Self::Diode => &[
                 "forward",
                 "at",
@@ -112,13 +114,39 @@ pub(super) fn kind_of(reference: &str, value: &str) -> Option<PartKind> {
     let is_bead = letters(reference) == "FB" || is_bead_value(value);
     Some(match passive_kind(reference) {
         // In the place of a bead that nobody needs.
-        _ if is_bead && schematic_ohms(value) == Some(0.0) => PartKind::Resistor,
+        _ if is_bead && read_written(value, Unit::Ohm) == Ok(0.0) => PartKind::Resistor,
         _ if is_bead => PartKind::Bead,
         Some(Kind::Resistor) => PartKind::Resistor,
         Some(Kind::Capacitor) => PartKind::Capacitor,
         Some(Kind::Inductor) => PartKind::Inductor,
         None => return None,
     })
+}
+
+/// What a part of the schematic is whose value does not say what it does, when
+/// somebody else says it.
+pub(super) fn kind_by(reference: &str, known: Option<&Map<String, Value>>) -> Result<PartKind> {
+    let is_said = |keys: &[&str]| {
+        let value = |key: &&str| known.and_then(|own| own.get(*key));
+        keys.iter().filter_map(value).any(|own| !own.is_null())
+    };
+    match letters(reference).as_str() {
+        "F" if is_said(&["value"]) => Ok(PartKind::Resistor),
+        "F" => bail!(
+            "the value of a fuse is its rating. Say with value what it has as a resistor: its \
+             cold resistance by the datasheet"
+        ),
+        "D" | "LED" if is_said(&["forward", "breakdown"]) => Ok(PartKind::Diode),
+        "D" | "LED" => bail!(
+            "the value of a diode does not say what it does. Say it by its datasheet: forward and \
+             at, and for a clamp breakdown, clamp, and clamp_at"
+        ),
+        _ => bail!(
+            "only R, C, L, and FB have a value that says what they do, and a fuse and a diode can \
+             be told. Describe on the nets of {reference} what it does there: load or current for \
+             what a chip takes, diode, or mosfet"
+        ),
+    }
 }
 
 /// The value in the field of a symbol.
@@ -151,21 +179,16 @@ pub(super) fn element(kind: PartKind, args: &Map<String, Value>) -> Result<Eleme
     let args = Args(args);
     Ok(match kind {
         PartKind::Resistor => Element::Resistor {
-            ohms: args.at_least_zero("value", Unit::Ohm)?.context(NO_VALUE)?,
+            ohms: args.in_use(args.at_least_zero("value", Unit::Ohm)?)?,
         },
-        PartKind::Capacitor => Element::Capacitor {
-            farads: args.above_zero("value", Unit::Farad)?.context(NO_VALUE)?,
-            esr: args.at_least_zero("esr", Unit::Ohm)?,
-            esl: args.at_least_zero("esl", Unit::Henry)?,
-            start: args.number("start", Unit::Volt)?,
-        },
+        PartKind::Capacitor => capacitor(&args)?,
         PartKind::Inductor => Element::Inductor {
-            henries: args.above_zero("value", Unit::Henry)?.context(NO_VALUE)?,
+            henries: args.in_use(args.above_zero("value", Unit::Henry)?)?,
             resistance: args.at_least_zero("resistance", Unit::Ohm)?,
             start: args.number("start", Unit::Ampere)?,
         },
         PartKind::Bead => Element::Bead {
-            ohms: args.above_zero("value", Unit::Ohm)?.context(NO_VALUE)?,
+            ohms: args.in_use(args.above_zero("value", Unit::Ohm)?)?,
             resistance: args.at_least_zero("resistance", Unit::Ohm)?,
         },
         PartKind::Diode => Element::Diode(diode(&args)?),
@@ -227,6 +250,21 @@ pub(super) fn described(element: &Element) -> (PartKind, Map<String, Value>) {
 
 const NO_VALUE: &str = "it needs a value";
 
+fn capacitor(args: &Args) -> Result<Element> {
+    let value = args.above_zero("value", Unit::Farad)?;
+    let curve = args.bias_curve()?;
+    Ok(Element::Capacitor {
+        farads: match curve {
+            Some(_) => value.context(NO_VALUE)?,
+            None => args.in_use(value)?,
+        },
+        curve,
+        esr: args.at_least_zero("esr", Unit::Ohm)?,
+        esl: args.at_least_zero("esl", Unit::Henry)?,
+        start: args.number("start", Unit::Volt)?,
+    })
+}
+
 fn diode(args: &Args) -> Result<Diode> {
     const FORWARD: &str = "a diode needs forward and at: the forward voltage, and at which current";
     let volts = args.above_zero("breakdown", Unit::Volt)?;
@@ -260,6 +298,7 @@ fn diode(args: &Args) -> Result<Diode> {
             volts,
             ohms,
             known_to: clamp_at,
+            beyond: Beyond::Straight,
         }),
         capacitance: args.above_zero("capacitance", Unit::Farad)?,
     })
@@ -389,6 +428,35 @@ impl Args<'_> {
         let value = self.number(key, unit)?;
         ensure!(value.is_none_or(|own| own > 0.0), "{key} has to be above 0");
         Ok(value)
+    }
+
+    /// What is left of a value in use, when `keeps` is one share.
+    fn in_use(&self, value: Option<f64>) -> Result<f64> {
+        let value = value.context(NO_VALUE)?;
+        let Some(keeps) = self.0.get("keeps").filter(|own| !own.is_null()) else {
+            return Ok(value);
+        };
+        ensure!(
+            !keeps.is_object(),
+            "only a capacitor keeps another share at each voltage"
+        );
+        let share = keeps.as_f64().filter(|own| *own > 0.0 && *own <= 1.0);
+        let share = share.context("keeps is the share that is left, above 0 and up to 1")?;
+        Ok(short(value * share))
+    }
+
+    /// `keeps` as shares at voltages, such as `{"0V": 1, "22V": 0.2}`.
+    fn bias_curve(&self) -> Result<Option<BiasCurve>> {
+        let Some(shares) = self.0.get("keeps").and_then(Value::as_object) else {
+            return Ok(None);
+        };
+        let points = shares.iter().map(|(volts, share)| {
+            let share = share.as_f64().context("a share is a number up to 1")?;
+            Ok((read(volts, Unit::Volt)?, share))
+        });
+        let points: Result<Vec<(f64, f64)>> = points.collect();
+        let curve = points.and_then(|points| Ok(BiasCurve::new(points)?));
+        Ok(Some(curve.context("keeps")?))
     }
 
     fn pair(&self, key: &str, unit: Unit) -> Result<(f64, f64)> {

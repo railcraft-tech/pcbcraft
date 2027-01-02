@@ -743,6 +743,27 @@ fn an_updated_board_is_the_one_of_the_schematic() {
     let left = parity(&project);
     assert!(left.iter().all(|one| one.contains("H1")), "{left:#?}");
 
+    // What somebody set on a pad in KiCad stays until it is asked to go.
+    let text = std::fs::read_to_string(&board).unwrap();
+    let part = text.find("\"Reference\" \"R1\"").unwrap();
+    let pad = part + text[part..].find("(pad \"1\"").unwrap();
+    let id = pad + text[pad..].find("(uuid").unwrap();
+    let set = "(zone_connect 2)";
+    write(&board, &format!("{}{set} {}", &text[..id], &text[id..]));
+    for (words, is_kept) in [(&[][..], true), (&["--reset-pads"][..], false)] {
+        let update = ["kicad", "update-pcb", "--refresh", "R1", "--apply"];
+        let done = project.json(&[&update[..], words].concat());
+        assert_eq!(done["saved"], true, "{done}");
+        let own = &done["padSettings"][0];
+        assert_eq!(own["pads"][0], "1", "{done}");
+        assert_eq!(
+            (&own["value"], &own["kept"]),
+            (&"solid".into(), &is_kept.into())
+        );
+        let text = std::fs::read_to_string(&board).unwrap();
+        assert_eq!(text.contains(set), is_kept);
+    }
+
     // No symbol says which footprint the hole has.
     let hole = "H1=fix:R_0805";
     let changed = project.json(&["kicad", "update-pcb", "--footprint", hole, "--apply"]);
@@ -872,6 +893,41 @@ fn the_variants_of_a_schematic_are_those_of_the_board_and_of_the_lists() {
 
 fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
+}
+
+/// From nothing to a board with a part on it. Setting the rules of a fabricator
+/// lets KiCad load all files of the new project.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn a_new_project_takes_a_schematic_rules_and_a_part() {
+    let project = Project::new("new-project");
+    let run = |args: &[&str]| {
+        let output = project
+            .command(args)
+            .current_dir(project.path("boards"))
+            .output();
+        let output = output.unwrap();
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert!(output.status.success(), "{args:?}: {said}");
+        said
+    };
+    project.pcbcraft(&["project", "new", "boards/lamp"]);
+    run(&["board", "setup", "jlcpcb"]);
+    let draw = r#"
+        let d = schematic().draft();
+        d.group("Lamp");
+        d.place("R1", #{ symbol: "Device:R", value: "10k", at: [0, 0],
+            footprint: "Resistor_SMD:R_0402_1005Metric" });
+        d.net("IN", ["R1.1"]);
+        d.net("OUT", ["R1.2"]);
+        d.apply().saved"#;
+    let drawn = run(&["script", "run", "--source", draw]);
+    assert_eq!(drawn.trim(), "true");
+    let updated = run(&["kicad", "update-pcb", "--apply"]);
+    let updated: Value = serde_json::from_str(&updated).unwrap();
+    assert_eq!(updated["saved"], true, "{updated}");
+    let found = run(&["geometry", "find-symbol", "R1"]);
+    assert!(found.contains("R_0402_1005Metric"), "{found}");
 }
 
 /// Connectors at the edge, sockets, and pins through the board: every model of

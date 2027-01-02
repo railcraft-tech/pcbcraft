@@ -48,6 +48,12 @@ pub fn pad_link(name: &str) -> Result<PadLink, GeometryError> {
     })
 }
 
+/// What a script and an answer call a way to connect pads.
+pub fn link_name(link: PadLink) -> &'static str {
+    let own = LINKS.iter().find(|own| own.1 == link);
+    own.expect("every way has a name").0
+}
+
 impl Draft {
     /// Keep new tracks, vias, and parts of this draft out of an area on some
     /// layers, or on every copper layer when none is named. What is there
@@ -241,7 +247,6 @@ fn corners(points: &[Point]) -> Result<Vec<Point>, GeometryError> {
 pub(super) fn zone_json(pour: &Pour) -> Value {
     let sides = boundary_segments(&pour.outline);
     let points: Vec<Value> = sides.iter().map(|side| point_json(side.0)).collect();
-    let pads = LINKS.iter().find(|own| own.1 == pour.pads);
     json!({
         "kind": "zone",
         "net": pour.net,
@@ -251,7 +256,7 @@ pub(super) fn zone_json(pour: &Pour) -> Value {
         "name": pour.name,
         "clearance": pour.gap_mm,
         "minWidth": pour.min_width_mm,
-        "pads": pads.map(|own| own.0),
+        "pads": link_name(pour.pads),
     })
 }
 

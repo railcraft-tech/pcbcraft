@@ -56,7 +56,7 @@ They measure what no test covers. The last six simulate a few parts of the schem
 | What differs between two boards, or between the board and a draft: vias and track length of each net, places left for vias, way from each supply pin to its capacitor? | [scripts/compare-boards.rhai](scripts/compare-boards.rhai) | `boards` or `drafts` |
 | Is a 50 Ω line even: ground beside it, via spacing, width? | [scripts/rf-line.rhai](scripts/rf-line.rhai) | `net` |
 | Do the nets of a decoder connector fit its pin table, and is it mirrored? | [scripts/decoder-pins.rhai](scripts/decoder-pins.rhai) | `ref`, `type` |
-| How high does the voltage go when the supply is plugged in, and would an electrolytic capacitor help? | [scripts/hot-plug.rhai](scripts/hot-plug.rhai) | `net`, `volts` |
+| How high does the voltage go when the supply is plugged in, also behind the fuse and the clamp, and would an electrolytic capacitor help? | [scripts/hot-plug.rhai](scripts/hot-plug.rhai) | `net`, `volts` |
 | What current flows while the capacitors charge, and what do the fuse and the MOSFET take? | [scripts/inrush.rhai](scripts/inrush.rhai) | `net`, `volts` |
 | Can the input filter make the converter oscillate? | [scripts/filter-damping.rhai](scripts/filter-damping.rhai) | `coil`, `net`, `volts`, `watts` |
 | How much of the converter's noise does the input filter keep from the cable, and does its resonance make some of it worse? | [scripts/emi-filter.rhai](scripts/emi-filter.rhai) | `coil`, `net`, `hz` |
@@ -64,6 +64,8 @@ They measure what no test covers. The last six simulate a few parts of the schem
 | What do a dip of the supply, a discharge, a surge, or a burst at a connector do behind its clamp? | [scripts/port-events.rhai](scripts/port-events.rhai) | `pin`, `clamps` |
 
 ## Board setup
+
+`pcbcraft project new NAME` makes a project with an empty schematic and an empty board, in the folder that NAME says. It never writes over a file.
 
 `pcbcraft board setup jlcpcb [board.kicad_pro]` and `pcbcraft board setup pcbway` raise KiCad's design rules to that fabricator's floors. Values that are already tighter stay. `pcbcraft board setup custom profile.json` reads a JSON profile with the same fields; `tracks` is required and `name` may contain letters, digits, and a hyphen. `--mask` defaults to `green`. `pcbcraft board setup show` prints the current copper, design rules, net classes, solder-mask clearances, and custom-rule names. It does not write a file. The MCP tool is `board_setup`. Pass `profile` as `jlcpcb`, `pcbway`, `custom`, or `show`, and pass `file` when the profile is `custom`.
 
@@ -100,7 +102,7 @@ transformations:
     x: 1.24
 ```
 
-`--dry-run` prints the moves without writing. The report has the parts that a rule has turned; `--verbose` has all. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
+`--dry-run` prints the moves without writing. The report has the parts that a rule has turned; `--verbose` has all. A footprint with EasyEDA's name, such as `DFN-3L_L1.0-W0.6-P0.65-BR`, needs no turn: the common rules by footprint leave it out, and the report says so. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
 
 ## Geometry
 
@@ -146,13 +148,13 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `BoardStack` compares two boards that are plugged together: `"boards": [{"project": "../../../io/io.kicad_pro"}]` in the spec of one of them. Connectors with the same name and pads meet, others go under `connectors`. It finds swapped nets, a supply on a ground, a connector that is mirrored or turned, holes that are beside each other, and a ground that is far from a fast pair or a socket on the other board. With `standoffMm` it also checks the parts between the boards. For a module without a project give `pins` instead: `{"J1": ["GP0", "GP1", "GND"]}`, from pad 1 on, taken from the datasheet and not from memory. When it asks for `faces`, ask the user which sides are inside. Put a warning about two names in `nets` only when the user or both schematics say that they are one.
 - `CplRotation` places every part as JLCPCB does with the CPL, and fails when its pins miss their pads, with the rule for `corrections.yaml` that repairs it. Run it before every order with assembly. A warning means that nobody could compare: look into the datasheet, tell the user what you found, and then add the number to `tests.skipped`. After HTTP 403 run it again in five minutes.
 - `CatalogValue` compares each `R`, `C`, and `L` value on the schematic with the LCSC card, inside the catalog tolerance, and with the cards of its spare parts.
-- `ResistorPower` checks a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2.
+- `ResistorPower` checks a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2. `"headrooms": {"R602": 1.3}` is for a single part that may have less, in `VoltageRating` too. Write down why, and do not skip the part: a skip hides it.
 - `VoltageRating` checks a capacitor, or a resistor that publishes a voltage rating, between two declared rails. `voltageHeadroom` defaults to 2.
 - `Divider` reports the output of two resistors between two rails. `expect` maps the output net to a voltage window.
 - `TimeConstant` reports `τ` for one resistor and one capacitor across the same two nets. `expect` uses times such as `1ms`.
 - `ParallelPassives` reports the equivalent of resistors that share both nets.
 - `SeriesPassives` reports the equivalent of two resistors or two capacitors whose middle net has only those two pins.
-- `Simulation` calculates a few parts over time with ngspice and fails when a signal leaves its limits, stays beyond a level for too long, or a part takes too much energy. Find the answer with a script first, and make a test of it when a later change must not break it. For a ceramic capacitor write `keeps`, the share that voltage leaves of it, and no `value`: a value hides later changes of the schematic.
+- `Simulation` calculates a few parts over time with ngspice and fails when a signal leaves its limits, stays beyond a level for too long, or a part takes too much energy. Find the answer with a script first, and make a test of it when a later change must not break it. For a ceramic capacitor write `keeps`, the share that voltage leaves of it, and no `value`: a value hides later changes of the schematic. Where the voltage moves far, as at a hot plug or a surge, `keeps` needs points from the datasheet, `{"0V": 1, "12V": 0.5, "25V": 0.2}`: with the share at the working voltage the peak is too low.
 - `FrequencyResponse` calculates an impedance or a gain over frequency with ngspice. With `without` it compares a filter with a piece of wire, and `max: "0dB"` then finds a resonance that makes noise worse. `harmonics_of` looks only at the frequencies of a converter, with `500kHz ±20%` in the whole range that its oscillator may have. Run `emi-filter` or `pdn` first, and keep the answer with this test.
 - `PortImmunity` puts a dip, a discharge, a surge, or a burst on a pin of a connector and calculates what comes through the clamp and the filter. `"layout": "D1.2"` for an inductor takes the way of the clamp to ground from the copper of the board. Run `port-events` first. Never say that a passing line means that the product passes the standard.
 - `SpectrumLimits` holds a measured or calculated trace, a CSV file, against a limit line that the user gives with its source. It needs the detector and the bandwidth of both, and has no result where the trace does not show enough. See the `emc` skill.

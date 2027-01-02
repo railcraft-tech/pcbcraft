@@ -18,24 +18,16 @@ pub trait EasyedaCad {
     fn obj(&self, uuid: &str) -> Result<Option<String>>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedFootprint {
-    pub footprint_path: PathBuf,
-    pub step_path: Option<PathBuf>,
-}
-
 pub trait FootprintStore {
+    /// The footprint, and with it where its model goes and how its file is called.
     fn save(
         &self,
         pretty_dir: &Path,
-        shapes_dir: &Path,
         footprint: &LibraryFootprint,
-        placement: Option<&ModelPlacement>,
-        step: Option<&[u8]>,
-        model_uri: &str,
-    ) -> Result<SavedFootprint>;
+        model: Option<(&ModelPlacement, &str)>,
+    ) -> Result<()>;
 
-    /// Only the STEP file, with the name that the footprint `name` looks for.
+    /// The STEP file, with the name that the footprint `name` looks for.
     fn save_model(&self, shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf>;
 
     fn register(&self, table: &Path, uri: &str) -> Result<()>;

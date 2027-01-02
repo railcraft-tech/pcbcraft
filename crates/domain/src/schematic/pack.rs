@@ -68,12 +68,12 @@ impl Sheet {
         moves
     }
 
-    /// The smallest paper that has room for all blocks, the largest when none
-    /// has.
-    pub fn choose_paper(&mut self, blocks: &[Block]) {
+    /// The smallest paper that has room for all blocks beside what is there, the
+    /// largest when none has.
+    pub fn choose_paper(&mut self, path: &str, blocks: &[Block]) {
         for size in USUAL.iter().filter_map(|name| paper_size(name, false)) {
             self.paper = size;
-            if self.pack("", blocks).iter().all(Option::is_some) {
+            if self.pack(path, blocks).iter().all(Option::is_some) {
                 return;
             }
         }
@@ -512,7 +512,7 @@ mod tests {
     fn a_new_sheet_gets_the_smallest_paper() {
         let paper = |blocks: &[Block]| {
             let mut new = Sheet::default();
-            new.choose_paper(blocks);
+            new.choose_paper("", blocks);
             new.paper.mm()
         };
         assert_eq!(paper(&[]), [297.0, 210.0]);

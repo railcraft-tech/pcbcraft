@@ -4,15 +4,17 @@
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    filled_separation, is_print_layer, outline_window, BoardGeometry, Change, GeometryError,
-    NewPrint, Outline, Placement, Point, Print, PrintChange, Restyle, Shape, Source, Text,
+    filled_separation, is_below, is_print_layer, outline_window, BoardGeometry, Change,
+    GeometryError, NewPrint, Outline, Placement, Point, Print, PrintChange, Restyle, Shape, Source,
+    Text,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::schematic::Align;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::check::near;
+use super::bodies::body_boxes;
+use super::check::close;
 use super::draft::{point_json, Draft};
 use super::dump::{point_from_json, round_mm};
 use super::shapes::window_json;
@@ -172,6 +174,8 @@ impl Draft {
             across: *across,
             down: Align::Centre,
             is_mirrored: layer.starts_with("B."),
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         };
@@ -213,7 +217,7 @@ impl Draft {
             mm.map_or(Ok(0.0), |mm| positive(what, mm))?;
         }
         let print = self.text_named(which)?;
-        let id = print.id.clone();
+        let id = print.id.clone().ok_or_else(|| without_id(which, print))?;
         let look = match &print.part {
             Some(part) => at_home(
                 print,
@@ -262,7 +266,7 @@ impl Draft {
 
     /// A text or a line as the board file has it.
     pub(crate) fn print_of_board(&self, id: &str) -> Result<&Print, GeometryError> {
-        let print = self.base.prints.iter().find(|print| print.id == id);
+        let print = self.base.prints.iter().find(|print| print.has_id(id));
         print.ok_or_else(|| GeometryError::Unknown(format!("the board has no text or line {id}")))
     }
 
@@ -290,10 +294,10 @@ impl Draft {
             return (Vec::new(), shapes.map(|own| (own, words.clone())).collect());
         }
         let ids = ids_of(change);
-        let old = self.base.prints.iter().filter(|own| ids.contains(&own.id));
+        let old = self.base.prints.iter().filter(|own| is_among(own, ids));
         let old = old.flat_map(|own| &self.base.shapes[own.shapes.clone()]);
         let now = self.board.prints.iter();
-        let now = now.filter(|own| ids.contains(&own.id) && self.changed_by(&own.id) == Some(id));
+        let now = now.filter(|own| is_among(own, ids) && self.changed_by(own) == Some(id));
         let now =
             now.filter_map(|own| Some((own.shape()?, Some(own.text.as_ref()?.words.clone()))));
         (old.collect(), now.collect())
@@ -326,7 +330,7 @@ impl Draft {
     }
 
     fn print_with(&self, id: &str) -> Result<&Print, GeometryError> {
-        let print = self.board.prints.iter().find(|print| print.id == id);
+        let print = self.board.prints.iter().find(|print| print.has_id(id));
         print.ok_or_else(|| {
             GeometryError::Unknown(format!(
                 "the board has no text or line '{id}'. A text of a part is named as \
@@ -360,7 +364,7 @@ impl Draft {
         }
         let mut prints = Vec::with_capacity(base.prints.len());
         for own in &base.prints {
-            let changed = self.changed_by(&own.id);
+            let changed = self.changed_by(own);
             let now = self.print_now(own);
             if let Some(change) = changed {
                 let mut shape = now.as_ref().and_then(Print::shape);
@@ -394,9 +398,9 @@ impl Draft {
     }
 
     /// The last change that is about a text or a line.
-    fn changed_by(&self, id: &str) -> Option<u32> {
+    fn changed_by(&self, print: &Print) -> Option<u32> {
         let changes = self.print_changes();
-        let about = changes.filter(|(_, change)| ids_of(change).iter().any(|own| own == id));
+        let about = changes.filter(|(_, change)| is_among(print, ids_of(change)));
         about.map(|(change, _)| change).last()
     }
 
@@ -406,10 +410,10 @@ impl Draft {
         let mut print = own.clone();
         for (_, change) in self.print_changes() {
             match change {
-                PrintChange::Restyle { id, look } if *id == own.id => {
+                PrintChange::Restyle { id, look } if own.has_id(id) => {
                     print.text = print.text.as_ref().map(|text| look.on(text));
                 }
-                PrintChange::Erase { ids } if ids.contains(&own.id) => return None,
+                PrintChange::Erase { ids } if is_among(own, ids) => return None,
                 _ => {}
             }
         }
@@ -426,7 +430,7 @@ impl Draft {
     pub(super) fn restore_prints(&mut self, change: &PrintChange) {
         let base = Arc::clone(&self.base);
         let ids = ids_of(change);
-        for own in base.prints.iter().filter(|own| ids.contains(&own.id)) {
+        for own in base.prints.iter().filter(|own| is_among(own, ids)) {
             let now = own.part.as_ref();
             let now = now.and_then(|part| Some((part, self.footprint(part).ok()?.placement())));
             match now {
@@ -457,24 +461,39 @@ impl Draft {
         }
     }
 
-    /// What a changed text or a new line is printed on. The lines of its own
-    /// part are where the footprint wants them.
+    /// What a changed text or a new line is printed on or too near to, and the
+    /// parts that hide it. A text that stays where the footprint has it may be
+    /// near the lines of the same footprint.
     fn covered_by(&self, id: u32, change: &PrintChange) -> Vec<Value> {
         let shapes = self.print_shapes(id, change).1;
         let outlines = shapes.iter();
         let outlines = outlines.map(|(shape, _)| (shape.layer.as_str(), &shape.occupied));
+        let outlines: Vec<(&str, &Outline)> = outlines.collect();
+        // Another change may have moved it before this one.
+        let mut looks = self.print_changes().filter_map(|(_, own)| match own {
+            PrintChange::Restyle { look, .. } if ids_of(own) == ids_of(change) => Some(look),
+            _ => None,
+        });
+        let is_moved =
+            |look: &Restyle| look.at.is_some() || look.rotation.is_some() || look.height.is_some();
+        let is_restyled = matches!(change, PrintChange::Restyle { .. });
+        let is_at_home = is_restyled && !looks.any(is_moved);
         let prints = self.board.prints.iter();
-        let own = prints.filter(|print| ids_of(change).contains(&print.id));
+        let own = prints.filter(|print| is_among(print, ids_of(change)));
         let own: Vec<&Print> = own.collect();
         let first = self.base.shapes.len();
-        covered(&self.board, outlines, |index, other| {
+        let is_own = |index: usize, other: &Shape| {
             let is_line = other.source == Source::Graphic && other.text_height_mm.is_none();
             (index >= first && self.owners[index - first] == id)
                 || own.iter().any(|own| {
-                    own.shapes.contains(&index)
-                        || (is_line && own.part.is_some() && own.part == other.reference)
+                    let is_of_part = own.part.is_some() && own.part == other.reference;
+                    own.shapes.contains(&index) || (is_at_home && is_line && is_of_part)
                 })
-        })
+        };
+        let least = self.rules().min_silk_clearance;
+        let mut found = covered(&self.board, outlines.iter().copied(), least, is_own);
+        found.extend(hidden_by(&self.board, &outlines));
+        found
     }
 
     /// Texts and lines of other parts, or of none, that a part lies on.
@@ -494,6 +513,24 @@ fn ids_of(change: &PrintChange) -> &[String] {
     }
 }
 
+fn is_among(print: &Print, ids: &[String]) -> bool {
+    print.id.as_ref().is_some_and(|id| ids.contains(id))
+}
+
+/// Why a text cannot be changed that the file gives no id, and what helps.
+fn without_id(which: &str, print: &Print) -> GeometryError {
+    let way = match &print.part {
+        Some(part) => format!(
+            "`pcbcraft kicad update-pcb --refresh {part} --apply` gives one to every text of \
+             {part}. So does KiCad when it saves the board"
+        ),
+        None => "KiCad gives it one when it saves the board".into(),
+    };
+    GeometryError::Unknown(format!(
+        "{which} has no id in the board file, so it cannot be changed. {way}"
+    ))
+}
+
 /// A look with its place where it is while the part lies at `home`.
 fn at_home(print: &Print, look: Restyle, now: Placement, home: Placement) -> Restyle {
     let text = print.text.as_ref().expect("it is a text");
@@ -509,23 +546,29 @@ fn at_home(print: &Print, look: Restyle, now: Placement, home: Placement) -> Res
     }
 }
 
-/// What lies where the outlines are printed, each with its layer: openings of
-/// pads, holes, and other things that are printed. `is_own` says which shapes
-/// do not count.
+/// What lies where the outlines are printed, each with its layer, or nearer
+/// than `least`: openings of pads, holes, and other things that are printed.
+/// Beside the hole of a via there is solder mask, so only the hole itself
+/// counts. `is_own` says which shapes do not.
 fn covered<'a>(
     board: &BoardGeometry,
     outlines: impl IntoIterator<Item = (&'a str, &'a Outline)>,
+    least: f64,
     is_own: impl Fn(usize, &Shape) -> bool,
 ) -> Vec<Value> {
     let mut found: Vec<Value> = Vec::new();
     for (layer, outline) in outlines {
-        for index in near(board, outline_window(outline), 0.0) {
-            let other = &board.shapes[index];
-            if is_own(index, other) || !shares_face(layer, other) {
+        let window = outline_window(outline);
+        for (index, other) in board.shapes.iter().enumerate() {
+            let is_via = other.source == Source::Hole && other.pad_form.is_none();
+            let least = if is_via { 0.0 } else { least };
+            let opening = other.mask_expansion_mm.max(0.0);
+            let is_near = close(board, index, window, least + opening);
+            if !is_near || is_own(index, other) || !shares_face(layer, other) {
                 continue;
             }
-            let gap = filled_separation(outline, &other.occupied).distance;
-            if gap > other.mask_expansion_mm.max(0.0) {
+            let gap = filled_separation(outline, &other.occupied).distance - opening;
+            if gap > 0.0 && !is_below(gap, least) {
                 continue;
             }
             let entry = json!({
@@ -538,6 +581,7 @@ fn covered<'a>(
                 "pad": other.pad,
                 "text": text_at(board, index),
                 "at": point_json(outline_window(&other.occupied).center()),
+                "gapMm": round_mm(gap.max(0.0)),
             });
             if !found.contains(&entry) {
                 found.push(entry);
@@ -547,6 +591,36 @@ fn covered<'a>(
     found
 }
 
+/// The parts that stand on what is printed on the silkscreen, so that nobody
+/// can read it once they are on the board.
+fn hidden_by(board: &BoardGeometry, outlines: &[(&str, &Outline)]) -> Vec<Value> {
+    let faces = [("F.SilkS", false), ("B.SilkS", true)];
+    let printed = outlines.iter().filter_map(|(layer, outline)| {
+        let (_, is_back) = faces.iter().find(|(own, _)| own == layer)?;
+        Some((*is_back, *outline))
+    });
+    let printed: Vec<(bool, &Outline)> = printed.collect();
+    let bodies = match printed.is_empty() {
+        true => Vec::new(),
+        false => body_boxes(board),
+    };
+    let on_it = bodies.into_iter().filter(|(_, is_back, body)| {
+        let mut printed = printed.iter().filter(|own| own.0 == *is_back);
+        printed.any(|(_, outline)| filled_separation(outline, body).distance <= 0.0)
+    });
+    let told = on_it.map(|(reference, _, body)| {
+        json!({
+            "what": "body",
+            "ref": reference,
+            "pad": null,
+            "text": null,
+            "at": point_json(outline_window(&body).center()),
+            "gapMm": 0.0,
+        })
+    });
+    told.collect()
+}
+
 /// The texts and lines of the silkscreen that a part would lie on, without
 /// those of the parts in `ignore`.
 pub(super) fn prints_under<'a>(
@@ -554,7 +628,7 @@ pub(super) fn prints_under<'a>(
     part: impl IntoIterator<Item = (&'a str, &'a Outline)>,
     ignore: &[String],
 ) -> Vec<Value> {
-    covered(board, part, |_, other| {
+    covered(board, part, 0.0, |_, other| {
         let own = other.reference.as_ref();
         other.source != Source::Graphic || own.is_some_and(|own| ignore.contains(own))
     })
@@ -598,8 +672,8 @@ pub(super) fn change_json(draft: &Draft, change: &PrintChange) -> Value {
             "points": points.iter().map(|point| point_json(*point)).collect::<Vec<_>>(),
         }),
         PrintChange::Restyle { id, look } => {
-            let print = draft.board.prints.iter().find(|print| print.id == *id);
-            let print = print.or_else(|| draft.base.prints.iter().find(|print| print.id == *id));
+            let print = draft.board.prints.iter().find(|print| print.has_id(id));
+            let print = print.or_else(|| draft.base.prints.iter().find(|print| print.has_id(id)));
             let mut value = json!({"kind": "set_text", "textId": id});
             let Some((print, text)) = print.and_then(|own| Some((own, own.text.as_ref()?))) else {
                 return value;
@@ -634,6 +708,7 @@ mod tests {
     use super::super::free::{free_json, Fit, FreeOptions};
     use super::super::samples;
     use super::*;
+    use pcbcraft_domain::geometry::ClearanceRules;
 
     fn text(words: &str, field: Option<&str>, at: Point) -> Text {
         Text {
@@ -647,6 +722,8 @@ mod tests {
             across: Align::Centre,
             down: Align::Centre,
             is_mirrored: false,
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         }
@@ -660,7 +737,7 @@ mod tests {
         let home = plain.home("R1").at;
         let mut add = |id: &str, part: Option<&str>, text: Text| {
             let mut print = Print {
-                id: id.into(),
+                id: Some(id.into()),
                 layer: SILKSCREEN.into(),
                 part: part.map(String::from),
                 locked: false,
@@ -687,7 +764,7 @@ mod tests {
         let first = board.shapes.len();
         board.shapes.extend(line.shapes());
         board.prints.push(Print {
-            id: "line".into(),
+            id: Some("line".into()),
             layer: SILKSCREEN.into(),
             part: None,
             locked: false,
@@ -742,6 +819,37 @@ mod tests {
             draft.undo().unwrap();
         }
         assert_eq!(draft.as_board(), before);
+    }
+
+    #[test]
+    fn a_text_without_an_id_is_listed_and_the_error_says_what_gives_it_one() {
+        let whole = draft();
+        let mut board = BoardGeometry::clone(&whole.board);
+        for print in &mut board.prints {
+            print.id = None;
+        }
+        let mut draft = Draft::new(Arc::new(board), Arc::clone(whole.rules()));
+        let own = TextFilter {
+            r#ref: Some("R1".into()),
+            ..TextFilter::default()
+        };
+        let listed = texts(&draft.board, &own).unwrap();
+        let listed = listed
+            .iter()
+            .map(|own| json!([own["field"], own["textId"]]));
+        let expected = json!([["Reference", null], ["Value", null]]);
+        assert_eq!(listed.collect::<Value>(), expected);
+        let refused = draft.restyle("R1.Reference", hidden(true)).unwrap_err();
+        let refused = refused.to_string();
+        assert!(refused.contains("R1.Reference has no id"), "{refused}");
+        assert!(refused.contains("--refresh R1 --apply"), "{refused}");
+        // It still goes along with its part.
+        let before = draft.board.prints[0].text.clone().unwrap().at;
+        let home = draft.home("R1").at;
+        let to = MoveTo::at(Point::new(home.x + 40.0, home.y));
+        draft.move_part("R1", to, true).unwrap();
+        let after = draft.board.prints[0].text.clone().unwrap().at;
+        assert!((after.x - before.x - 40.0).abs() < 1e-9, "{after:?}");
     }
 
     #[test]
@@ -810,6 +918,126 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    /// What `covers` names of a text at a place, each with its gap.
+    fn names(answer: &Value) -> Vec<(String, f64)> {
+        let covers = answer["covers"].as_array().unwrap().iter();
+        let names = covers.map(|own| {
+            let what = own["what"].as_str().unwrap();
+            let of = own["ref"].as_str().or(own["text"].as_str());
+            let name = format!("{what} {}", of.unwrap_or("-"));
+            (name, own["gapMm"].as_f64().unwrap())
+        });
+        names.collect()
+    }
+
+    /// The draft of these tests, where R1 is drawn as a box below its pads, and
+    /// the board asks for a distance between the prints.
+    fn with_drawing(layer: &str, least: f64) -> Draft {
+        let plain = draft();
+        let mut board = BoardGeometry::clone(plain.board());
+        let home = plain.home("R1").at;
+        let box_of = [
+            (-1.0, -0.6),
+            (1.0, -0.6),
+            (1.0, 0.6),
+            (-1.0, 0.6),
+            (-1.0, -0.6),
+        ];
+        let points = box_of.map(|(x, y)| Point::new(home.x + x, home.y + 3.0 + y));
+        let lines = NewPrint::Line {
+            layer: layer.into(),
+            width: 0.1,
+            points: points.to_vec(),
+        };
+        for mut line in lines.shapes() {
+            line.reference = Some("R1".into());
+            board.shapes.push(line);
+        }
+        board.windows = Default::default();
+        let mut rules = ClearanceRules::clone(plain.rules());
+        rules.min_silk_clearance = least;
+        Draft::new(Arc::new(board), Arc::new(rules))
+    }
+
+    #[test]
+    fn a_text_says_which_part_hides_it() {
+        let mut draft = with_drawing("F.Fab", 0.0);
+        let under = Point::new(draft.home("R1").at.x, draft.home("R1").at.y + 3.0);
+        let small = TextOptions {
+            height: Some(0.5),
+            ..TextOptions::default()
+        };
+        let answer = draft.print_text("A", under, &small).unwrap();
+        assert_eq!(names(&answer), [("body R1".into(), 0.0)], "{answer}");
+        // On the other side nothing stands on it, and a note is not printed.
+        for layer in ["B.SilkS", "Cmts.User"] {
+            let other = TextOptions {
+                layer: Some(layer.into()),
+                ..small.clone()
+            };
+            let answer = draft.print_text("A", under, &other).unwrap();
+            assert_eq!(names(&answer), [], "{layer} {answer}");
+        }
+        // The part goes, and its body with it.
+        let to = MoveTo::at(Point::new(6.0, 7.0));
+        draft.move_part("R1", to, true).unwrap();
+        let answer = draft.print_text("A", under, &small).unwrap();
+        assert!(
+            names(&answer).iter().all(|own| own.0 != "body R1"),
+            "{answer}"
+        );
+    }
+
+    #[test]
+    fn a_text_says_what_is_nearer_than_the_board_allows() {
+        let beside = Point::new(0.0, -7.15);
+        let gap = |least: f64| {
+            let mut draft = with_drawing("F.Fab", least);
+            // So that only the line is near.
+            draft.erase(&["note".into()]).unwrap();
+            let answer = draft.print_text("x", beside, &TextOptions::default());
+            names(&answer.unwrap())
+        };
+        assert_eq!(gap(0.0), []);
+        let near = gap(0.5);
+        let [(name, mm)] = &near[..] else {
+            panic!("{near:?}");
+        };
+        assert!(name == "line -" && *mm > 0.0 && *mm < 0.5, "{near:?}");
+        assert_eq!(gap(*mm), [], "what is just as far is far enough");
+    }
+
+    #[test]
+    fn a_text_that_was_moved_counts_the_lines_of_its_own_part() {
+        let mut draft = with_drawing("F.SilkS", 0.0);
+        let home = draft.home("R1").at;
+        let edge = at(home.x, home.y + 3.6);
+        let moved = draft.restyle("R1.Reference", edge).unwrap();
+        let found: Vec<String> = names(&moved).into_iter().map(|own| own.0).collect();
+        assert!(found.contains(&"line R1".into()), "{moved}");
+        // Another change to the text does not bring it home.
+        let bolder = || Restyle {
+            stroke: Some(0.2),
+            ..Restyle::default()
+        };
+        let still = draft.restyle("R1.Reference", bolder()).unwrap();
+        let found: Vec<String> = names(&still).into_iter().map(|own| own.0).collect();
+        assert!(found.contains(&"line R1".into()), "{still}");
+        draft.undo().unwrap();
+        draft.undo().unwrap();
+        // Where the footprint has it, its lines are as they are meant.
+        let mut board = BoardGeometry::clone(&draft.as_board());
+        let text = board.prints[0].text.as_mut().unwrap();
+        text.at = Point::new(home.x, home.y + 3.6);
+        let shape = board.prints[0].shape().unwrap();
+        let index = board.prints[0].shapes.start;
+        board.shapes[index] = shape;
+        let mut draft = Draft::new(Arc::new(board), Arc::clone(draft.rules()));
+        let stays = draft.restyle("R1.Reference", bolder()).unwrap();
+        let found: Vec<String> = names(&stays).into_iter().map(|own| own.0).collect();
+        assert!(!found.contains(&"line R1".into()), "{stays}");
     }
 
     #[test]

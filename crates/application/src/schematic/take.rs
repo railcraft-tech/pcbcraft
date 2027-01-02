@@ -22,6 +22,62 @@ pub(super) struct State {
     /// The page of the sheet or group that was made last.
     pub page: Option<usize>,
     group: Option<usize>,
+    /// What every title block says, also that of a sheet that is made later.
+    for_all: StampTexts,
+}
+
+/// What steps write into title blocks. A text that no step gave stays as it is.
+#[derive(Clone, Default)]
+struct StampTexts {
+    revision: Option<String>,
+    date: Option<String>,
+    company: Option<String>,
+    comments: Option<Vec<String>>,
+}
+
+impl StampTexts {
+    fn of(own: &SheetStep) -> Self {
+        let comments = own.comments.as_ref().map(|texts| {
+            let filled = texts.iter().rposition(|text| !text.is_empty());
+            texts[..filled.map_or(0, |last| last + 1)].to_vec()
+        });
+        Self {
+            revision: own.rev.clone(),
+            date: own.date.clone(),
+            company: own.company.clone(),
+            comments,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        let texts = [&self.revision, &self.date, &self.company];
+        texts.iter().all(|own| own.is_none()) && self.comments.is_none()
+    }
+
+    /// These, and the earlier ones where these say nothing.
+    fn over(self, earlier: Self) -> Self {
+        Self {
+            revision: self.revision.or(earlier.revision),
+            date: self.date.or(earlier.date),
+            company: self.company.or(earlier.company),
+            comments: self.comments.or(earlier.comments),
+        }
+    }
+
+    fn write(&self, stamp: &mut Stamp) {
+        for (place, text) in [
+            (&mut stamp.revision, &self.revision),
+            (&mut stamp.date, &self.date),
+            (&mut stamp.company, &self.company),
+        ] {
+            if let Some(text) = text {
+                place.clone_from(text);
+            }
+        }
+        if let Some(comments) = &self.comments {
+            stamp.comments.clone_from(comments);
+        }
+    }
 }
 
 /// What became of a step.
@@ -48,6 +104,7 @@ impl State {
             plan,
             page: None,
             group: None,
+            for_all: StampTexts::default(),
         }
     }
 
@@ -133,14 +190,13 @@ impl State {
             "a title block has room for {} comments",
             Stamp::MOST_COMMENTS
         );
-        let texts = [&own.rev, &own.date, &own.company];
-        let has_some = texts.iter().any(|own| own.is_some()) || comments.is_some();
+        let texts = StampTexts::of(own);
         let is_for_all = own.all_sheets == Some(true);
         ensure!(
-            has_some || !is_for_all,
+            !texts.is_empty() || !is_for_all,
             "all_sheets is for rev, date, company, and comments"
         );
-        if !has_some {
+        if texts.is_empty() {
             return Ok(());
         }
         let pages = if is_for_all {
@@ -149,18 +205,10 @@ impl State {
             page..page + 1
         };
         for page in pages {
-            self.plan().set_stamp(page, |stamp| {
-                let places = [&mut stamp.revision, &mut stamp.date, &mut stamp.company];
-                for (place, text) in places.into_iter().zip(texts) {
-                    if let Some(text) = text {
-                        place.clone_from(text);
-                    }
-                }
-                if let Some(comments) = comments {
-                    let filled = comments.iter().rposition(|text| !text.is_empty());
-                    stamp.comments = comments[..filled.map_or(0, |last| last + 1)].to_vec();
-                }
-            });
+            self.plan().set_stamp(page, |stamp| texts.write(stamp));
+        }
+        if is_for_all {
+            self.for_all = texts.over(std::mem::take(&mut self.for_all));
         }
         Ok(())
     }
@@ -217,6 +265,10 @@ impl State {
         let title = own.title.as_ref().unwrap_or(&own.name).clone();
         let at = own.at.map(Steps::spot);
         let page = self.plan().add_sheet(above, &own.name, &file, &title, at)?;
+        if !self.for_all.is_empty() {
+            let texts = self.for_all.clone();
+            self.plan().set_stamp(page, |stamp| texts.write(stamp));
+        }
         own.parent = Some(self.page_name(above));
         own.file = Some(file);
         Ok(page)

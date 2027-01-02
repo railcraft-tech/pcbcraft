@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::binary::{decode, encode};
 use super::{parse_board, read_all_rules};
 use crate::memo::{Memo, Stamp};
+use crate::own_folder;
 
 /// The clearance rules of a `.kicad_pro` with the custom rules beside the
 /// board, shared while both files are unchanged.
@@ -157,7 +158,7 @@ fn write_cache(
 ) -> Result<()> {
     for path in [cache_path, hash_path] {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
+            own_folder::create(parent)
                 .with_context(|| format!("cannot create {}", parent.display()))?;
         }
     }
@@ -194,7 +195,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
 /// 19: a shape without a fill has nothing inside it.
-const CACHE_VERSION: u32 = 19;
+const CACHE_VERSION: u32 = 21;
 
 /// What the halos of a cached board follow from. The custom rules are not in
 /// them: they are asked for each pair of things.
@@ -278,6 +279,7 @@ mod tests {
         trimmed
             .shapes
             .retain(|shape| shape.source != Source::Graphic);
+        trimmed.prints.clear();
         fs::write(&cache_path, encode(&trimmed)).unwrap();
         let second = load_from_disk(&cache, &board, &rules()).unwrap();
         assert_eq!(second, trimmed);

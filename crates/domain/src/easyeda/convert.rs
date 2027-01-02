@@ -36,6 +36,9 @@ pub struct LibraryFootprint {
     pub model: Option<ModelSpec>,
     /// What the symbol calls the pins.
     pub pin_names: PinNames,
+    /// The letters that a reference of the part begins with, such as `D` or `LED`.
+    /// Empty when the symbol does not say them.
+    pub letters: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,6 +279,7 @@ pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaEr
         texts: Vec::new(),
         model: None,
         pin_names: pin_names(result),
+        letters: letters(result),
     };
 
     for shape in shapes {
@@ -336,6 +340,13 @@ pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaEr
     footprint.through_hole = is_through_hole(&footprint.pads);
     footprint.polys.push(courtyard(&footprint));
     Ok(footprint)
+}
+
+/// The symbol has them as `D?`.
+fn letters(result: &Value) -> String {
+    let symbol = decode_drawing(result.get("dataStr")).unwrap_or_default();
+    let prefix = symbol["head"]["c_para"]["pre"].as_str().unwrap_or_default();
+    prefix.trim_end_matches('?').to_string()
 }
 
 /// From the symbol that belongs to the footprint. It has a pin as
@@ -954,6 +965,20 @@ mod tests {
         );
         assert!((footprint.pads[1].rotation - 90.0).abs() < 1e-6);
         assert_eq!(footprint.pads[0].layers[0], Layer::FrontCopper);
+    }
+
+    #[test]
+    fn the_symbol_says_which_letters_a_reference_has() {
+        let letters = |symbol: Value| {
+            let mut own = component(vec!["PAD~RECT~3990~3000~10~10~1~~1~0~~0~id~0~~Y~0"]);
+            own["dataStr"] = symbol;
+            convert("C1", &own).unwrap().letters
+        };
+        let head = |pre: &str| json!({"head": {"c_para": {"pre": pre}}, "shape": []});
+        assert_eq!(letters(head("LED?")), "LED");
+        assert_eq!(letters(head("D")), "D");
+        assert_eq!(letters(json!({"shape": []})), "");
+        assert_eq!(letters(Value::Null), "");
     }
 
     #[test]

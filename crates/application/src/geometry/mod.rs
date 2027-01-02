@@ -1,10 +1,12 @@
 //! Windowed geometry reports. The board parser stays in the KiCad adapter.
 
 mod almost;
+mod already_there;
 mod areas;
 mod arrange;
 mod attempt;
 mod attempt_marks;
+mod bodies;
 mod check;
 mod corners;
 mod custom;
@@ -40,9 +42,10 @@ mod via_places;
 mod widen;
 mod widths;
 
-pub use areas::{pad_link, ZoneOptions};
+pub use areas::{link_name, pad_link, ZoneOptions};
 pub use arrange::{ArrangeOptions, Movable, NearWish, Sides};
 pub use attempt::{Attempt, AttemptOptions, Interrupted, Refusal, Stop};
+pub(crate) use bodies::body_shapes;
 pub use check::{check_json, parse_point, Candidate};
 pub use distance::{
     distance_between, distance_json, render_distance, DistanceOptions, DistanceReport, Neighbour,
@@ -52,8 +55,8 @@ pub(crate) use draft::UNLOCK;
 pub use draft::{point_json, Draft, DraftItem, Face, MoveTo};
 pub use draft_marks::DraftPicture;
 pub use dump::{
-    dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, symbol_view,
-    view_json, DumpOptions, DumpView,
+    dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, segments_json,
+    symbol_view, view_json, DumpOptions, DumpView,
 };
 pub use escape::{escape_pad, escape_part, EscapeOptions};
 pub use free::{free_json, Fit, FreeOptions};

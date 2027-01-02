@@ -42,7 +42,24 @@ Then look at `d.picture()` of each sheet, and finish with `d.apply()`.
 
 A failing method throws a [`ToolError`](ToolError.md) with `tool` set to the member, for example `SchematicDraft.place`. A part that would stand too near to something is not a failure: the answer says `ok: false`, and the part is not placed.
 
-A draft is a value. `let other = d;` makes a second draft that goes its own way from there, as with [drafts of a board](Draft.md#copies).
+A draft is a value. `let other = d;` makes a second draft that goes its own way from there, as with [drafts of a board](Draft.md#copies). A function gets a copy too, and what it adds is lost. Call it like a method of the draft, and say `this` in it:
+
+```rhai
+// needs: schematic
+fn pull_up(line) {
+    let part = this.place("R?", #{ symbol: "Device:R", value: "10k", at: [0, 0],
+        footprint: "Resistor_SMD:R_0603_1608Metric" });
+    this.power("+3V3", `${part.ref}.1`);
+    this.net(line, [`${part.ref}.2`]);
+}
+
+let d = schematic().draft();
+d.sheet("Pull-ups");
+for line in ["SDA", "SCL"] {
+    d.group(line);
+    d.pull_up(line);
+}
+```
 
 ## What a draft can change
 
@@ -88,13 +105,13 @@ A new sheet with its box on the main one, or one that is there already. The next
 | `file` | Its file. Made from the name when left out: `power-supply.kicad_sch` for `Power supply` |
 | `title` | The title in its title block. Without it, the name |
 | `rev`, `date`, `company`, `comments` | The rest of the title block. `comments` is an array of at most 9 texts, `""` for an empty line. An empty text takes away what was there |
-| `all_sheets` | `true` writes `rev`, `date`, `company`, and `comments` on every sheet of the project |
+| `all_sheets` | `true` writes `rev`, `date`, `company`, and `comments` on every sheet of the project, also on those that later steps of this draft make |
 | `description` | What the sheet is for, in one line of at most 60 characters. It stands below the box and moves with it |
 | `parent` | The sheet that gets the box, when it is not the main one |
 | `at` | The upper left corner of the box. Without it, the box stands beside the one that it shares the most nets with, so that straight lines join them. It moves the box of a sheet that is there, with its connections. A box with a pin for a bus, such as `D[0..7]`, can only be moved in KiCad |
 | `size` | Width and height of the box, in steps. It gets larger when its pins need more room |
 | `pins` | Where the pins of the box are, from top to bottom: `#{ left: ["VIN"], right: ["SDA", "SCL"] }`. Pins that it does not name stay on their side, below these |
-| `paper` | `"A3"`, or `"A4 portrait"`. Without it, the smallest of A4 to A0 with room for everything |
+| `paper` | `"A3"`, or `"A4 portrait"`. Without it, a new sheet gets the smallest of A4 to A0 with room for all groups and boxes, and a sheet that was empty before this draft gets a larger one when they do not fit. The paper of a sheet with something on it stays |
 
 All keys can be left out. A sheet that is there keeps its file and its parent, and the other keys change it. `"/"` is the main sheet, which has no box: `d.sheet("/", #{ title: "Temperature logger" })`. It answers `sheet`, the path, `file`, and `isNew`.
 
@@ -223,7 +240,7 @@ Say what is connected, not how to draw it. A net inside a group gets lines when 
 
 Connect two pins, or `d.connect(["U1.IN", "C1.1", "R1.2"])` several. The net keeps the name that it has. Without one it is called by a pin, so use `net` for a net that people should recognize.
 
-`#{ style: "label" }` after an array of pins puts a label at each of them instead of a line, and `#{ style: "line" }` draws a line also where it is long, up to 160 steps with 4 bends. Lines that are there at these pins are drawn anew. Use it when the drawing is not what you want: pcbcraft usually chooses well by itself.
+`#{ style: "label" }` after an array of pins puts a label at each of them instead of a line, and `#{ style: "line" }` draws a line also where it is long, up to 160 steps with 4 bends. Lines that are there at these pins are drawn anew. For pins on two sheets or more it holds for the whole way between them, so the boxes of these sheets get labels or lines too. Use it when the drawing is not what you want: pcbcraft usually chooses well by itself.
 
 ### .net(name, pins, args)
 

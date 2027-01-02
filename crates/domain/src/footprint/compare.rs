@@ -55,6 +55,17 @@ pub fn changes(copy: &Footprint, original: &Footprint) -> Differences {
     compare(copy, original, &places)
 }
 
+/// How many drawings a copy has on each layer that the original does not have.
+pub fn added_drawings(copy: &Footprint, original: &Footprint) -> BTreeMap<String, usize> {
+    let mut layers = BTreeMap::new();
+    for (drawing, is_of_copy) in unmatched(&copy.drawings, &original.drawings) {
+        if is_of_copy {
+            *layers.entry(drawing.layer.clone()).or_default() += 1;
+        }
+    }
+    layers
+}
+
 /// Which of the footprints are drawn the same, by their places in the list. The
 /// largest group comes first.
 pub fn alike(footprints: &[&Footprint]) -> Vec<Vec<usize>> {
@@ -111,7 +122,8 @@ impl Differences {
     }
 }
 
-fn name(pad: &Pad) -> String {
+/// What a text calls a pad. Not every one has a number.
+pub(super) fn name(pad: &Pad) -> String {
     let at = place(pad.at);
     match (pad.number.is_empty(), pad.kind) {
         (false, _) => format!("pad {}", pad.number),

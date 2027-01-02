@@ -329,7 +329,7 @@ fn told(fit: &Fit) -> Option<(TestStatus, String)> {
             };
             (
                 Warning,
-                format!("the {one} marks one of the two pads, and the {other} does not: {compare}"),
+                format!("the {one} marks one of the two pads, and the {other} has no such mark: {compare}"),
             )
         }
         Fit::No(pins) => (

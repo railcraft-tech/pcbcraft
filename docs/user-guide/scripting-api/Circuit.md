@@ -8,15 +8,16 @@ A few parts of the schematic, with what the rest of the world does to them: a so
 // needs: ngspice, schematic
 let s = schematic();
 let c = s.circuit(["C2", "C3"]);                    // on +3V3 and GND, with their values
-c.set("C2", #{ value: "12uF", esr: "4mΩ" });        // what is left of 22 uF under voltage
+let keeps = #{ "0V": 1, "5V": 0.5, "12V": 0.19, "24V": 0.08 };   // the curve of its datasheet
+c.set("C2", #{ keeps: keeps, esr: "4mΩ" });
 c.voltage("supply", ["plug", "GND"], #{ step: [0, 5], at: "1us" });
 c.resistor("wire", ["plug", "cable"], "50mΩ");
 c.inductor("cable", ["cable", "+3V3"], "0.7uH");
 let t = c.transient(#{ time: "200us" });
-t.signal("+3V3").max                                // 8.5: far above the 5 V
+t.signal("+3V3").max                                // 10.5: far above the 5 V
 ```
 
-**A result is only as good as what the circuit knows.** Each run notes once what it leaves out, such as capacitors without ESR, and other parts on the same nets: see [`c.gaps()`](#gaps). Pass it on together with the number. A capacitor as the schematic has it is not the worst case: with less capacitance the peak above is higher.
+**A result is only as good as what the circuit knows.** Each run notes once what it leaves out, such as capacitors without ESR, and other parts on the same nets: see [`c.gaps()`](#gaps). Pass it on together with the number. A capacitor as the schematic has it is not the worst case: as written, the peak above is 8.1 V, and with half of the value 8.6 V. Only [the curve](#keeps) gives 10.5 V.
 
 It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A circuit can be made and changed without it.
 
@@ -36,6 +37,19 @@ A value is a number in the SI unit or a text such as `"10uF"`, `"50mΩ"`, or `"1
 
 The value of a part of the schematic is read from its field, where more may follow: `10uF 50V`, `4,7k 1%`, `1k 0603`. What can mean two things is an error and not a guess: `1,000`, and a capacitor or an inductor without its unit, such as `0.1`, `104`, or `4R7`. Write the unit into the schematic, or leave the part out and add it by hand.
 
+A resistor, a capacitor, an inductor, and a bead can have `keeps` beside the `value`: the share of it that is left in use, above 0 and up to 1. A part of the schematic then still follows its value there, which another `value` would hide: `c.set("L1", #{ keeps: 0.7 })`.
+
+#### A fuse and a diode of the schematic
+
+Their value does not say what they do: that of a fuse is its rating, and that of a diode is often a part number. So they are taken from the schematic only when somebody says it, in `real` of [`s.circuit`](Schematic.md#circuitreferences-args) or under `schematic` in the file of a test:
+
+| Part | What it needs |
+|---|---|
+| A fuse, `F1` | `value`, its cold resistance by the datasheet: `#{ value: "0.3Ω" }`. It stays that resistor: it neither gets warm nor opens, and a note says so |
+| A diode, `D1` | The keys of [a diode](#diodename-nets-args): `#{ forward: "0.5V", at: "1A" }`. The names of its pins in the schematic, such as `A` and `K`, say which way it conducts. With `both_ways` that does not matter |
+
+They keep the nets that the schematic gives them, and a change there is not missed.
+
 ### .resistor(name, nets, value)
 
 `value` in ohms.
@@ -44,10 +58,21 @@ The value of a part of the schematic is read from its field, where more may foll
 
 | Key | Meaning |
 |---|---|
-| `value` | Farads. A ceramic capacitor has 30 to 80 % of its value left under voltage: look into its datasheet |
+| `value` | Farads |
+| `keeps` | What voltage leaves of it: one share, or one for each of several voltages, see [below](#keeps) |
 | `esr` | Its resistance. Ceramic 2 to 10 mΩ, polymer 10 to 50 mΩ, aluminium 0.1 to 1 Ω. Without it nothing damps |
 | `esl` | Its inductance and that of its connections, about 1 nH |
 | `start` | The voltage across it when the time begins |
+
+#### keeps
+
+A ceramic capacitor has 30 to 80 % of its value left at its working voltage, and sometimes less. `keeps: 0.5` is for a voltage that hardly changes. **Where the voltage rises far, the share at the working voltage gives too low a peak.** At a hot plug the capacitor is large in the beginning, so that the current in the cable grows, and small in the end, where this current flows into it. So give it the shares at several voltages, from 0 V to beyond the highest one that comes:
+
+`#{ value: "22uF", keeps: #{ "0V": 1, "5V": 0.5, "12V": 0.19, "24V": 0.08 } }`
+
+Between two points the share is on a straight line, and outside of them it stays as at the nearest one. When the voltage goes beyond the last point, a note says so, over time as well as in `impedance` and `gain`. The sign of the voltage does not matter.
+
+The curve is in the datasheet of the exact order code, or on its page at the manufacturer, as "DC bias": it draws the change, so −81 % is a share of 0.19. The voltage rating and "X7R" do not tell it.
 
 ### .inductor(name, nets, value)
 
@@ -57,7 +82,7 @@ The value of a part of the schematic is read from its field, where more may foll
 
 A ferrite bead. `value` is its impedance at 100 MHz in ohms, as datasheets rate it, and `resistance` that of its winding: `c.bead("FB1", ["VBUS", "VIN"], #{ value: "600R", resistance: "0.4Ω" })`. It counts as a resistor of these ohms with an inductor and 0.6 pF beside it, and has its impedance within a tenth. In the schematic `600R`, `600R@100MHz`, and `FB600R` are read, `0R` is a link in its place, and a part number is not read: give such a bead its ohms with `real` of [`s.circuit`](Schematic.md#circuitreferences-args).
 
-**A bead does far less than this under current.** Two that Analog Devices measured had 15 and 30 % of their inductance left at a fifth of the rated current, and a tenth at half of it, where 100 Ω were 10 Ω ([AN-1368](https://www.analog.com/media/en/technical-documentation/application-notes/AN-1368.pdf)). So give it the share that is left: `c.set("FB1", #{ value: "90R" })`, or in the file of a test `"schematic": { "FB1": { "keeps": 0.15 } }`. A discharge or a surge brings more than the rated current, so look at the circuit without the bead as well: `c.without(["FB1"])`.
+**A bead does far less than this under current.** Two that Analog Devices measured had 15 and 30 % of their inductance left at a fifth of the rated current, and a tenth at half of it, where 100 Ω were 10 Ω ([AN-1368](https://www.analog.com/media/en/technical-documentation/application-notes/AN-1368.pdf)). So give it the share that is left: `c.set("FB1", #{ keeps: 0.15 })`, or in the file of a test `"schematic": { "FB1": { "keeps": 0.15 } }`. A discharge or a surge brings more than the rated current, so look at the circuit without the bead as well: `c.without(["FB1"])`.
 
 The inductance is estimated from the one impedance. Most beads have one to two times as much, and some a third of it. When it matters, read three values from the curve in the datasheet, and describe an inductor, a resistor, and a capacitor between the same nets: X / 2πf where the bead is a coil, the highest R, and 1 / 2πfX where it is a capacitor. With a small ceramic capacitor behind it a bead rings at some MHz, and there the calculated peak is higher than a real one.
 
@@ -72,6 +97,8 @@ It conducts from the first net to the second.
 | `clamp`, `clamp_at` | The voltage it has in reverse at the current `clamp_at`, from the datasheet of a clamp |
 | `both_ways` | `true` for a clamp that breaks down forwards as it does in reverse, such as an SMF24CA |
 | `capacitance` | Farads between its ends |
+
+Above `clamp_at` the voltage goes on in a straight line, and nobody knows whether that is so. The tests [say when it matters](../tests/Simulation.md#what-nobody-knows). A script has to ask itself: `-t.signal("I(D1)").min` is the largest current in reverse.
 
 `c.diode("D1", ["GND", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 })` is a clamp of 24 V.
 
@@ -172,7 +199,10 @@ capacitance as written, without what is lost under voltage: C3
 no ESR: C3
 no winding resistance: cable
 on +3V3 but not in the circuit: U1, U2
+on +3V3 but in the circuit only on other nets: D4
 ```
+
+The last line is about a part that you described by hand behind something else, such as the inductance of its own pins. It is recognized by its name: `D4`, or a longer one such as `D4 leads`. Compare the nets that you gave it with those in the schematic.
 
 ### .netlist(args)
 
@@ -203,6 +233,8 @@ c.impedance("VIN", #{ from: "1kHz", to: "10MHz" }).max.ohm
 ```
 
 The answer has `max`, `min`, and `points`, each with `hz`, `ohm`, and `degrees`. A sharp peak lies between two points when there are few of them. [`chart`](chart.md) draws them. Sources count with their last value and have no impedance (a voltage) or an endless one (a current).
+
+A capacitor with a share for each voltage counts as it is at the voltage that it has when everything is at rest. So the circuit needs its supply, with its voltage. Without any voltage in it the call is an error, and a note names a capacitor that has none across it, because all of its capacitance counts then. This is the same for `gain`.
 
 ### .gain(source, net, args)
 

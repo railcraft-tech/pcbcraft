@@ -11,16 +11,13 @@ use pcbcraft_domain::geometry::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::clamps::HOLDS_A_PULSE_FARADS;
 use super::classify::{is_tvs, prefix_is};
 use super::model::{pad_gap, shape_center, Model, Pad, Part};
 use super::nets::is_ground;
 use super::{finish, looked_at, number_schema, object_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
-
-/// A pulse of 8 kV by IEC 61000-4-2 brings 1.2 µC (150 pF at 8 kV). This much to
-/// ground takes it up with 1.2 V, before a clamp or behind it.
-pub(super) const HOLDS_A_PULSE_FARADS: f64 = 1e-6;
 
 /// The track between a pad and a via right beside it.
 const BESIDE_MM: f64 = 0.5;
@@ -296,13 +293,7 @@ fn needs_a_clamp(model: &Model<'_>, part: &Part) -> bool {
 
 /// A net with the name of a supply, or with the capacitors of one.
 fn is_supply(model: &Model<'_>, net: &str) -> bool {
-    let to_ground = |part: &&Part| {
-        let has = |wanted: &dyn Fn(&str) -> bool| part.pads.iter().any(|pad| wanted(&pad.net));
-        prefix_is(&part.reference, &["C"]) && has(&|own| own == net) && has(&is_ground)
-    };
-    let capacitors = model.parts.iter().filter(to_ground);
-    let farads: f64 = capacitors.filter_map(|part| model.farads(part)).sum();
-    model.is_power(net) || farads + 1e-12 >= HOLDS_A_PULSE_FARADS
+    model.is_power(net) || model.farads_to_ground(net) + 1e-12 >= HOLDS_A_PULSE_FARADS
 }
 
 fn terminal(model: &Model<'_>, part: &Part, net: &str) -> Terminal {

@@ -30,7 +30,9 @@ Start with `board_summary` and `overview: true` when you need the outline, layer
 
 `export_report` is `pcbcraft export report`: it sets the Markdown files in `files` as one PDF, with a table of contents, their PNG pictures, and links. `title` and `output` are optional. A picture that is missing is an error that names the file and the line. The notes name letters that the font does not have. See [A report as PDF](user-guide/report.md).
 
-`kicad_update_pcb` is `pcbcraft kicad update-pcb`: what the board needs to follow the schematic, and with `apply` the change of its file, when nobody has the board open. New errors in the DRC end it as `on_errors` says, like a draft. `refresh` takes the footprints of the parts it names from the library anew, and `footprint` gives another one to a part that is only on the board. `delete_extra` deletes parts that the schematic does not have, and `delete_copper` the copper of nets that no pad has any more. See [Update the board from the schematic](user-guide/kicad.md#update-the-board-from-the-schematic).
+`kicad_update_pcb` is `pcbcraft kicad update-pcb`: what the board needs to follow the schematic, and with `apply` the change of its file, when nobody has the board open. New errors in the DRC end it as `on_errors` says, like a draft. `refresh` takes the footprints of the parts it names from the library anew, `reset_pads` without what was set on their pads on the board, and `footprint` gives another one to a part that is only on the board. `delete_extra` deletes parts that the schematic does not have, and `delete_copper` the copper of nets that no pad has any more. See [Update the board from the schematic](user-guide/kicad.md#update-the-board-from-the-schematic).
+
+`project_new` is `pcbcraft project new NAME`: a project with an empty schematic and an empty board. It writes nothing when one of the files is there already. See [A new project](user-guide/kicad.md#a-new-project).
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
 

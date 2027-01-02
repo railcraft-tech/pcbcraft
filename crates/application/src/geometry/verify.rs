@@ -33,11 +33,12 @@ pub fn verify(
     draft: &Draft,
     before: Option<&DraftFindings>,
 ) -> Result<(DraftFindings, Value)> {
-    let items: Vec<&DraftItem> = draft.items();
     let own = draft.own_rules();
-    if items.is_empty() && own.is_empty() {
+    if draft.is_empty() && own.is_empty() {
         bail!("the draft has no changes to check");
     }
+    let items = draft.new_items();
+    let items: Vec<&DraftItem> = items.iter().collect();
     let (before, after) = match before {
         Some(before) => (Ok(before.clone()), checker.drc_with(board, &items, &own)),
         // Two runs of several seconds each, on two copies.
@@ -52,9 +53,11 @@ pub fn verify(
     };
     let (before, after) = (before?, after?);
     let mut answer = difference(&before.violations, &after);
-    let kept = draft.summary(None)?["ok"] == true;
+    let mut summary = draft.summary(None)?;
+    let kept = summary["ok"] == true;
     let changed = changed_nets(&items, &after);
     answer["keepsRules"] = json!(kept);
+    answer["alreadyThere"] = summary["alreadyThere"].take();
     let stuck = draft.stuck_json();
     answer["ok"] = json!(kept && changed.is_empty() && stuck.is_empty() && answer["ok"] == true);
     answer["stuck"] = json!(stuck);
@@ -98,62 +101,70 @@ fn changed_nets(items: &[&DraftItem], after: &DraftFindings) -> Vec<Value> {
 }
 
 /// What the DRC says after a change and did not say before. `ok` when there is
-/// no new error and no connection was lost. With the board that was checked, a
-/// narrow connection has its place too.
+/// no new error and no connection was lost. `stayed` has the errors from before,
+/// which nothing else names. With the board that was checked, a narrow
+/// connection has its place too.
 pub(crate) fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     let DraftFindings {
         violations: after,
         changes,
         loaded,
     } = after;
-    let listed = |all: &[Violation]| -> Vec<Value> {
-        all.iter().map(|one| violation_json(one, changes)).collect()
+    let json_of = |one: &&Violation| violation_json(one, changes);
+    let placed = |all: &[&Violation]| -> Vec<Value> {
+        let placed = all.iter().map(|one| {
+            let mut entry = json_of(one);
+            let place = loaded.as_ref().filter(|_| narrow::is_too_narrow(one));
+            if let Some(at) = place.and_then(|board| narrow::place_of(board, one)) {
+                entry["at"] = point_json(at);
+            }
+            entry
+        });
+        placed.collect()
     };
-    let missing = |all: &[Violation]| -> Vec<Violation> {
-        let missing = all.iter().filter(|one| one.kind == UNCONNECTED);
-        missing.cloned().collect()
-    };
-    let findings = |all: &[Violation]| -> Vec<Violation> {
-        all.iter()
-            .filter(|violation| {
-                violation.kind != UNCONNECTED && violation.severity != Severity::Exclusion
-            })
-            .cloned()
-            .collect()
-    };
-    let (old, new) = (findings(before), findings(after));
+    let (old, now) = (findings(before), findings(after));
     // The same objects break the same rule, or a finding of the same text is
     // at the same place: files without uuids get new ones on every load.
-    let (old, new) = unmatched(old, new, by_uuid);
-    let (gone, new) = unmatched(old, new, by_place);
+    let (old, new) = unmatched(old, now.clone(), |one| by_uuid(one));
+    let (gone, new) = unmatched(old, new, |one| by_place(one));
     let (open, open_now) = (missing(before), missing(after));
     let mut unrouted = json!({"before": open.len(), "after": open_now.len()});
     let lost = open_now.len() > open.len();
     if lost {
         // With as many as before they can still be others, because KiCad
         // chooses anew what it would connect.
-        let (open, open_now) = unmatched(open, open_now, by_uuid);
-        unrouted["appeared"] = json!(listed(&unmatched(open, open_now, by_place).1));
+        let (open, open_now) = unmatched(open, open_now, |one| by_uuid(one));
+        let new = unmatched(open, open_now, |one| by_place(one)).1;
+        unrouted["appeared"] = new.iter().map(json_of).collect();
     }
-    let mut appeared = listed(&new);
-    for (entry, one) in appeared.iter_mut().zip(&new) {
-        let place = loaded.as_ref().filter(|_| narrow::is_too_narrow(one));
-        if let Some(at) = place.and_then(|board| narrow::place_of(board, one)) {
-            entry["at"] = point_json(at);
-        }
-    }
-    let errors = new
-        .iter()
-        .filter(|violation| violation.severity == Severity::Error)
-        .count();
+    let is_error = |one: &&Violation| one.severity == Severity::Error;
+    let errors = new.iter().copied().filter(is_error).count();
+    let is_new = |one: &&Violation| new.iter().any(|own| std::ptr::eq(*own, *one));
+    let stayed = now.into_iter().filter(|one| is_error(one) && !is_new(one));
+    let stayed: Vec<&Violation> = stayed.collect();
     json!({
         "ok": errors == 0 && !lost,
         "errors": errors,
-        "appeared": appeared,
-        "gone": listed(&gone),
+        "appeared": placed(&new),
+        "gone": gone.iter().map(json_of).collect::<Vec<_>>(),
+        "stayed": {
+            "errors": stayed.len(),
+            "first": placed(&stayed[..stayed.len().min(STAYED)]),
+        },
         "unrouted": unrouted,
         "total": total(before, after),
     })
+}
+
+fn missing(all: &[Violation]) -> Vec<&Violation> {
+    let missing = all.iter().filter(|one| one.kind == UNCONNECTED);
+    missing.collect()
+}
+
+/// What is no missing connection, and what nobody has excluded.
+fn findings(all: &[Violation]) -> Vec<&Violation> {
+    let counts = |one: &&Violation| one.kind != UNCONNECTED && one.severity != Severity::Exclusion;
+    all.iter().filter(counts).collect()
 }
 
 /// How many findings there are, and how many of each rule after the change, so
@@ -174,6 +185,10 @@ pub(crate) fn total<'a, 'b>(
 }
 
 const UNCONNECTED: &str = "unconnected_items";
+
+/// As many errors from before are listed. A board in the middle of the work can
+/// have hundreds.
+const STAYED: usize = 10;
 
 /// What is left of both lists when equal keys cancel out, one for one.
 pub(crate) fn unmatched<T>(
@@ -309,6 +324,10 @@ mod tests {
             finding("clearance", Severity::Error, &[("Track", own, 5.0)]),
             finding("clearance", Severity::Exclusion, &[("Pad 9", "e", 5.0)]),
         ];
+        let places = |entries: &Value| -> Vec<Value> {
+            let entries = entries.as_array().unwrap().iter();
+            entries.map(|own| own["items"][0]["at"].clone()).collect()
+        };
         let changed = |violations: &[Violation]| DraftFindings {
             violations: violations.to_vec(),
             changes: [(own.to_string(), 7)].into(),
@@ -326,6 +345,12 @@ mod tests {
             .collect();
         assert_eq!(gone, ["clearance", "track_dangling"]);
         assert_eq!(answer["unrouted"], json!({"before": 1, "after": 0}));
+        // The one of the two that is left, and no warning.
+        let stayed = &answer["stayed"];
+        assert_eq!(
+            (&stayed["errors"], places(&stayed["first"])),
+            (&json!(1), vec![json!([1.0, 0.0])])
+        );
         let rules = json!({"clearance": 3, "silk_overlap": 2});
         assert_eq!(
             answer["total"],
@@ -346,6 +371,19 @@ mod tests {
             (new.len(), &new[0]["items"][0]["what"]),
             (1, &json!("Pad 3"))
         );
+        // Many are counted, and the first are shown.
+        let many: Vec<Violation> = (0..12)
+            .map(|x| {
+                finding(
+                    "clearance",
+                    Severity::Error,
+                    &[("Pad 1", "a", f64::from(x))],
+                )
+            })
+            .collect();
+        let stayed = &difference(&many, &changed(&many))["stayed"];
+        assert_eq!(stayed["errors"], 12);
+        assert_eq!(places(&stayed["first"]).len(), STAYED);
     }
 
     /// KiCad that moves everything new to another net and does not say so.

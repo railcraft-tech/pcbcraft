@@ -58,7 +58,9 @@ d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[20, 27.825], [23.17
 emit(d.summary().opens);                                // [], or the nets that are not connected again yet
 ```
 
-- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. A net in `untilFilled` is fine: its pour connects it when KiCad fills it again.
+- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. A net in `untilFilled` is fine: its pour connects it when KiCad fills it again. `stillOpen` has the nets that were open before the draft. Before you call the board finished, it is empty too, and so is `stayed` of `verify` and of `drc` in the answer of `apply`: the errors that were there before.
+- `alsoAt` in the answer of `unroute` names the pads of other parts that lost a track with it. The vias that they share with the part and a pour stay.
+- A new track or via that the board has already is left out, and `alreadyThere` in the summary and in the answer of `apply` lists it. So a script can draw a whole way again when only a part of it is new.
 - After a move, `d.route(net)` connects each net that `opens` names, and says what is in the way when it cannot. `d.as_board().escape("U1")` says before that whether every pad of a part can still be left.
 - Tracks and vias cut the pours they go through. `cutOff` in the summary has to be empty as well, or a plane falls into islands and pads lose their supply. `d.refill()` shows the islands of each pour before and after. Move the tracks that cut it, or give the pads another way. `starved` has to be empty too: pads with too few thermal bridges left are an error in the DRC. So are new `necks` of `d.refill()`, places where a pour is too narrow. When `apply` was taken back for `connection_width`, `at` in `drc.appeared` says where.
 - Locked parts and tracks stay, and so do groups and length tuning patterns. Somebody meant that. `stays` in the answer of `unroute` sums it up by net and reason. Say what is locked and ask, instead of planning around it in silence. When the user agrees, `locked: true` on that `move` or `unroute` goes over the lock, and the change says so in `items()`. Groups and patterns have to be changed in KiCad by hand, and unlocking does not help there.
@@ -81,6 +83,8 @@ A change of the circuit starts there. After it is saved, the board has to follow
 3. Place and route the new parts with a draft.
 
 Another footprint for a part with a symbol is a change of the schematic. A hole or logo that is only on the board gets it with `footprint: ["H3=Library:Name"]`. The rest of the update happens too, so look at `change` first.
+
+Look at `padSettings` whenever a part gets a footprint. It names what was set on its pads by hand, such as a solid connection to a zone. After `kept: false` ask whether the board still needs it, and tell the user: pcbcraft cannot set it, KiCad's pad properties can. `reset_pads: true` beside `refresh` drops these settings on purpose, for a footprint that was corrected by taking one out.
 
 A footprint that was corrected in its library reaches the board with `refresh: ["J6"]`. Place, side, and angle stay, but the tracks at its pads may not fit any more. Then the DRC has new errors, the update is taken back, and `drc` says where. Only new tracks on the updated board mend that. Tell the user which errors these are, and when they agree, update with `on_errors: "keep"`, end that with `kicad_resolve` and `save`, and mend the tracks at once with a draft: `d.unroute(#{ pad: "R79.1" })` for each pad in `leftOnPads`, then the new ones.
 

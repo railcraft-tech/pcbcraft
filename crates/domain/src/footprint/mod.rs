@@ -4,11 +4,17 @@
 
 mod compare;
 mod metal;
+mod settings;
 
-pub use compare::{alike, changes, differences, Differences};
+pub use compare::{added_drawings, alike, changes, differences, Differences};
 pub use metal::{Metal, ScrewHole, METAL_FIELD};
+pub use settings::{changed_settings, set_by_hand, Setting, SettingChange, Settings};
 
 use crate::geometry::{opposite_layer, rotate_point, stadium, Outline, Point, Window};
+
+/// A text beside one part is beside another one too when their sizes are not
+/// further apart than this.
+const AS_LARGE_MM: f64 = 0.5;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Footprint {
@@ -39,6 +45,40 @@ impl Footprint {
     /// file of KiCad has without the parts that are not fitted.
     pub fn is_placed(&self) -> bool {
         self.is_in_position_file && !self.is_unfitted
+    }
+
+    /// Whether it is nothing but copper to solder something to, or to touch: a pad
+    /// for a wire, a test point, a jumper, the contacts of a card edge. None of
+    /// these gets solder paste, and no pin goes through.
+    pub fn is_only_copper(&self) -> bool {
+        let has_paste = |pad: &Pad| pad.layers.iter().any(|own| own.ends_with(".Paste"));
+        let is_open = |pad: &Pad| pad.drill.is_none() && !has_paste(pad);
+        self.pads.iter().any(Pad::has_copper) && self.pads.iter().all(is_open)
+    }
+
+    /// The upright rectangle around its pads and what is drawn of the part,
+    /// without texts and without what is only a note.
+    pub fn window(&self) -> Option<Window> {
+        let drawings = self.drawings.iter();
+        let drawings = drawings.filter(|own| own.is_of_part()).map(Drawing::window);
+        let windows = self.pads.iter().map(Pad::window).chain(drawings);
+        let mut corners = windows.flat_map(|own| own.corners()).peekable();
+        corners.peek()?;
+        Some(Window::around(corners))
+    }
+
+    /// Whether it takes the same room around its place as another one, so that
+    /// what stands beside one of them stands beside the other as well.
+    pub fn is_as_large_as(&self, other: &Self) -> bool {
+        let (Some(own), Some(other)) = (self.window(), other.window()) else {
+            return false;
+        };
+        let sides = |of: &Window| {
+            let edges = [of.x_min, of.x_max, of.y_min, of.y_max];
+            edges.into_iter().chain([of.width(), of.height()])
+        };
+        let mut pairs = sides(&own).zip(sides(&other));
+        pairs.all(|(own, other)| (own - other).abs() <= AS_LARGE_MM + 1e-6)
     }
 }
 
@@ -213,6 +253,13 @@ pub struct Drawing {
 }
 
 impl Drawing {
+    /// Whether it shows the part, on a face of the board: its courtyard, its
+    /// body, or ink around it. A text says nothing about the size of the part.
+    fn is_of_part(&self) -> bool {
+        let face = self.layer.split_once('.').map(|(face, _)| face);
+        self.kind != "text" && matches!(face, Some("F" | "B" | "F&B" | "*"))
+    }
+
     /// The upright rectangle around it, in the footprint.
     pub fn window(&self) -> Window {
         let radius = match self.kind.as_str() {
@@ -227,6 +274,40 @@ impl Drawing {
 mod tests {
     use super::*;
     use crate::geometry::outline_window;
+
+    #[test]
+    fn a_part_is_as_large_as_another_when_it_takes_the_same_room() {
+        let drawn = |kind: &str, layer: &str, from: (f64, f64), to: (f64, f64)| Drawing {
+            kind: kind.into(),
+            layer: layer.into(),
+            points: [from, to].map(|(x, y)| Point::new(x, y)).to_vec(),
+            sizes: vec![0.05],
+            is_filled: false,
+            text: String::new(),
+        };
+        let yard = |from: (f64, f64), to: (f64, f64)| Footprint {
+            drawings: vec![drawn("rect", "F.CrtYd", from, to)],
+            ..Footprint::default()
+        };
+        // The diodes SOD-123, SOD-123F, and SMA of KiCad.
+        let usual = yard((-2.35, -1.15), (2.35, 1.15));
+        let flat = yard((-2.2, -1.15), (2.2, 1.15));
+        let large = yard((-3.5, -1.75), (3.5, 1.75));
+        assert!(usual.is_as_large_as(&flat) && flat.is_as_large_as(&usual));
+        assert!(!usual.is_as_large_as(&large));
+        // The same size, counted from the first pin.
+        assert!(!usual.is_as_large_as(&yard((-0.35, -1.15), (4.35, 1.15))));
+        // Texts and notes do not make a part larger, and nothing has no size.
+        let mut noted = flat.clone();
+        for (kind, layer) in [("text", "F.SilkS"), ("line", "Dwgs.User")] {
+            noted
+                .drawings
+                .push(drawn(kind, layer, (-9.0, -9.0), (9.0, 9.0)));
+        }
+        assert_eq!(noted.window(), flat.window());
+        assert_eq!(Footprint::default().window(), None);
+        assert!(!Footprint::default().is_as_large_as(&Footprint::default()));
+    }
 
     #[test]
     fn a_long_hole_turns_with_its_pad() {

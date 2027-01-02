@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::super::clearance::glob_match;
 use super::{Item, ItemKind, Layers};
-use crate::geometry::{NamedArea, PadForm, Shape, Source};
+use crate::geometry::{whole_nm, NamedArea, PadForm, Shape, Source};
 
 /// One of the two things that a rule is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,8 +393,7 @@ fn compare(left: &Value, how: Comparison, right: &Value, by_rule: bool) -> Optio
         return Some(false);
     }
     if let (Value::Millimetres(left), Value::Millimetres(right)) = (left, right) {
-        // KiCad counts in nanometres.
-        let (left, right) = ((left * 1e6).round(), (right * 1e6).round());
+        let (left, right) = (whole_nm(*left), whole_nm(*right));
         return Some(match how {
             Equal => left == right,
             Unequal => left != right,

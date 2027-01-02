@@ -16,8 +16,9 @@
 //            to the ground in nanohenries, in place of that of the board
 //   load     what the circuit takes at the port, in amperes (0)
 //   real     what the other parts are in use, by reference, for example
-//            {"C1":{"value":"5uF","esr":"3mΩ"}}. A bead whose value in the
-//            schematic is a part number needs its ohms at 100 MHz here:
+//            {"C1":{"keeps":{"0V":1,"24V":0.4,"50V":0.15},"esr":"3mΩ"}}: the
+//            share of a ceramic that is left at each voltage. A bead whose value in
+//            the schematic is a part number needs its ohms at 100 MHz here:
 //            {"FB1":{"value":"600R","resistance":"0.1Ω"}}
 //   watch    nets to look at, for example ["VIN","+5V"]. Without it the port and
 //            the nets one step behind it
@@ -33,7 +34,12 @@
 // lowest and the highest voltage of each net with both signs of the pulse. Compare
 // them with what the parts stand, and for a clamp the current and the energy with
 // its datasheet: beyond the current that it is made for, its voltage is only a
-// straight line that goes on. A net in `stillMoving` had not come to rest at the
+// straight line that goes on. **A pulse lifts a ceramic capacitor far above its
+// working voltage, and there it has little left**, so the peak is higher than with
+// one share. Without `real` one from 1 uF on counts with all of its value at 0 V,
+// half of it at `supply`, and a quarter at twice as much, which is a guess, and
+// without `supply` with half of it at every voltage: take the points from the curve
+// in the datasheet. A net in `stillMoving` had not come to rest at the
 // end, so give the event more `time`. The generators have the waveforms of IEC
 // 61000-4-29, -4-2, -4-5, and -4-4, and are no proof that a product passes. What
 // an unprotected chip does with the pulse is not in it, and neither is what
@@ -71,22 +77,11 @@ for round in 0..2 {
     nets = next;
     if round == 0 { behind = nets; }
 }
-let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, 1e-9);
-let c = taken.circuit;
-
-let returns = #{};
-for name in (ARGS.clamps ?? #{}).keys() {
-    let pins = s.pins(name);
-    let foot = pins.filter(|pin| pin.net == zero);
-    let line = pins.filter(|pin| pin.net in nets);
-    if foot.len() == 0 || line.len() == 0 { throw `${name} is not between ${nets} and ${zero}`; }
-    let args = ARGS.clamps[name];
-    let nh = args.remove("nh") ?? board().inductance(`${name}.${foot[0].pin}`, zero).nh;
-    returns[name] = nh;
-    if args.forward == () && args.both_ways != true { args.forward = 0.9; args.at = 1; }
-    c.diode(name, [`below ${name}`, line[0].net], args);
-    c.inductor(`return ${name}`, [`below ${name}`, zero], #{ value: nh * 1e-9, resistance: "1mΩ" });
-}
+let volts = if ARGS.supply == () { () } else { parts::number(ARGS.supply) };
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, 1e-9, volts);
+let clamped = parts::with_clamps(taken.circuit, s, ARGS.clamps ?? #{}, nets, zero);
+let c = clamped.circuit;
+let returns = clamped.returns;
 if (ARGS.load ?? 0) != 0 { c.current("load", [port, zero], ARGS.load); }
 // A port that nothing draws from would float.
 c.resistor("leak", [port, zero], "1M");

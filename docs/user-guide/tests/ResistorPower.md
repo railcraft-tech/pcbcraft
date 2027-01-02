@@ -17,10 +17,13 @@ Run `pcbcraft components sync` first. The card must carry resistance, tolerance,
       "+3V3": { "min": "3.0V", "max": "3.6V" },
       "GND": { "min": "0V", "max": "0V" }
     },
-    "powerHeadroom": 2
+    "powerHeadroom": 2,
+    "headrooms": { "R602": 1.3 }
   }
 }
 ```
+
+`headrooms` is for single parts, by reference. The part is still judged, and its line says which headroom it has. A reference that the design does not have is a mistake in the file.
 
 The line starts with the reference, so a skip is `ResistorPower.R1`. No resistor between the declared rails fails the file.
 

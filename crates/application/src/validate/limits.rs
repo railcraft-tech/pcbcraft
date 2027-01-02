@@ -27,6 +27,10 @@ pub(super) struct Reading {
     pub at: Option<(f64, Unit)>,
 }
 
+/// The keys of two limits.
+pub(super) const MAX: &str = "max";
+pub(super) const MIN: &str = "min";
+
 /// The schema of a limit in one of these units. Without its unit a limit is
 /// easily one of the wrong kind.
 pub(super) fn limit_schema(units: &[Unit]) -> Value {
@@ -95,10 +99,25 @@ pub(super) fn is_above(value: f64, limit: f64) -> bool {
     value > limit + limit.abs() * 1e-9
 }
 
+/// One of the limits of something, and how it was held. Each of them can depend on
+/// something else, so they are judged one by one.
+#[derive(Debug)]
+pub(super) struct Bound {
+    /// `min`, `max`, or `longest`.
+    pub side: &'static str,
+    pub line: Line,
+}
+
 impl Limits {
-    /// A line for the lowest and the highest value of something. `name` stands
-    /// before the values, `what` in a sentence about one of them.
-    pub fn line(&self, name: &str, what: &str, unit: Unit, own: [Reading; 2]) -> Result<Line> {
+    /// A line for the lowest and the highest value of something, once for each limit.
+    /// `name` stands before the values, `what` in a sentence about one of them.
+    pub fn bounds(
+        &self,
+        name: &str,
+        what: &str,
+        unit: Unit,
+        own: [Reading; 2],
+    ) -> Result<Vec<Bound>> {
         let limit = |value: &Option<Value>, which: &'static str| {
             let value = value.as_ref().map(|value| amount(value, unit));
             value.transpose().context(which)
@@ -128,29 +147,33 @@ impl Limits {
             let text = format!("{what} is {shown}{at}, {side} {allowed}");
             beyond(text, own.value, limit, unit)
         };
-        let too_high = max.filter(|max| is_above(highest.value, *max));
-        let too_low = min.filter(|min| is_above(-lowest.value, -*min));
-        let findings = [
-            too_high.map(|max| finding(highest, max, "above")),
-            too_low.map(|min| finding(lowest, min, "below")),
-        ];
-        let held = [
-            max.filter(|_| too_high.is_none())
-                .map(|max| within(what, highest.value, Limit::Max(max), unit)),
-            min.filter(|_| too_low.is_none())
-                .map(|min| within(what, lowest.value, Limit::Min(min), unit)),
-        ];
         let [from, to] = own.map(|own| labelled(own.value, unit.symbol()));
         let range = match lowest.value == highest.value {
             true => to,
             false => format!("{from} to {to}"),
         };
-        let findings: Vec<Finding> = findings.into_iter().flatten().collect();
-        let count = findings.len();
-        Ok(Line {
-            held: held.into_iter().flatten().collect(),
-            ..Line::from_findings(&format!("{name} {range}"), findings, count)
-        })
+        let name = format!("{name} {range}");
+        let bound = |side, missed: Option<Finding>, held: Held| {
+            let held = missed.is_none().then_some(held);
+            let missed: Vec<Finding> = missed.into_iter().collect();
+            let count = missed.len();
+            let line = Line {
+                held: held.into_iter().collect(),
+                ..Line::from_findings(&name, missed, count)
+            };
+            Bound { side, line }
+        };
+        let highest = max.map(|max| {
+            let is_missed = is_above(highest.value, max);
+            let held = within(what, highest.value, Limit::Max(max), unit);
+            bound(MAX, is_missed.then(|| finding(highest, max, "above")), held)
+        });
+        let lowest = min.map(|min| {
+            let is_missed = is_above(-lowest.value, -min);
+            let held = within(what, lowest.value, Limit::Min(min), unit);
+            bound(MIN, is_missed.then(|| finding(lowest, min, "below")), held)
+        });
+        Ok(highest.into_iter().chain(lowest).collect())
     }
 }
 
@@ -197,8 +220,11 @@ mod tests {
             value: 0.02,
             at: None,
         };
-        let line = limits.line("clamp D1 takes", "the energy in D1", Unit::Joule, [own; 2]);
-        let line = line.unwrap();
+        let own = limits.bounds("clamp D1 takes", "the energy in D1", Unit::Joule, [own; 2]);
+        let own = own.unwrap();
+        let [Bound { side: MAX, line }] = &own[..] else {
+            panic!("{own:?}");
+        };
         assert_eq!(line.name, "clamp D1 takes 20 mJ");
         assert_eq!(line.texts(), ["the energy in D1 is 20 mJ, above 10 mJ"]);
         assert_eq!(line.held, []);
@@ -209,10 +235,15 @@ mod tests {
         let limits = json!({ "min": "4.5V", "max": "25V" });
         let limits: Limits = serde_json::from_value(limits).unwrap();
         let own = [4.0, 24.0].map(|value| Reading { value, at: None });
-        let line = limits.line("rail VIN", "VIN", Unit::Volt, own).unwrap();
-        assert_eq!(line.texts(), ["VIN is 4 V, below 4.5 V"]);
+        let own = limits.bounds("rail VIN", "VIN", Unit::Volt, own).unwrap();
+        let [highest, lowest] = &own[..] else {
+            panic!("{own:?}");
+        };
+        assert_eq!((highest.side, lowest.side), (MAX, MIN));
+        assert_eq!(lowest.line.texts(), ["VIN is 4 V, below 4.5 V"]);
+        assert!(lowest.line.held.is_empty() && highest.line.details.is_empty());
         assert_eq!(
-            serde_json::to_value(&line.held).unwrap(),
+            serde_json::to_value(&highest.line.held).unwrap(),
             json!([{ "what": "VIN", "value": 24.0, "max": 25.0, "unit": "V" }])
         );
     }

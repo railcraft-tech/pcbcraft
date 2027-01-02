@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Result};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use pcbcraft_application::ports::BoardSource;
 use pcbcraft_application::stackup::{
     self as stackups, Asked, Calculator, Candidate, Epsilon, Factory, OnBoard, Origin, Target,
@@ -62,6 +62,15 @@ pub struct StackupListArgs {
     input: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ViaKind {
+    /// The holes are filled and plated over, so that a via can be in a pad.
+    FilledCapped,
+    /// The holes stay open.
+    Open,
+}
+
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackupApplyArgs {
@@ -70,6 +79,11 @@ pub struct StackupApplyArgs {
     /// Whose stackup it is.
     #[arg(long, value_parser = factory_names())]
     provider: String,
+    /// Also write into the board what becomes of the holes of its vias. Without it
+    /// that stays as it is.
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    vias: Option<ViaKind>,
     /// Ask the provider again instead of using answers of the last 7 days.
     #[arg(long)]
     #[serde(default)]
@@ -212,7 +226,20 @@ pub fn apply(cwd: &Path, args: &StackupApplyArgs) -> Outcome {
             catalog: catalog.as_ref(),
         };
         let offer = stackups::named(factory, &args.name, build_of(Some(&path))?)?;
-        let change = apply_stackup(&path, &offer.stackup, &KiCadCli::from_env().bin)?;
+        let filled_vias = args.vias.map(|own| own == ViaKind::FilledCapped);
+        let change = apply_stackup(
+            &path,
+            &offer.stackup,
+            filled_vias,
+            &KiCadCli::from_env().bin,
+        )?;
+        let mut order = format!(
+            "name {} in the order, and ask for impedance control if a line needs it",
+            offer.stackup.name
+        );
+        if change.has_filled_vias {
+            order += ". Ask there for vias that are filled and capped too: the Gerber and drill files do not say it";
+        }
         let mut own = json!({
             "provider": args.provider,
             "stackup": offer.stackup.name,
@@ -222,11 +249,9 @@ pub fn apply(cwd: &Path, args: &StackupApplyArgs) -> Outcome {
             "layersBefore": change.layers_before,
             "thicknessMm": round(change.thickness_mm),
             "thicknessBeforeMm": change.thickness_before_mm,
+            "filledVias": change.has_filled_vias,
             "extraFee": offer.has_extra_fee,
-            "order": format!(
-                "name {} in the order, and ask for impedance control if a line needs it",
-                offer.stackup.name
-            ),
+            "order": order,
         });
         if let Some(backup) = change.backup {
             own["backup"] = json!(backup.display().to_string());

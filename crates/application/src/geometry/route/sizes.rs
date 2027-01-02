@@ -1,6 +1,6 @@
 //! How wide the tracks of a net are and how large its vias.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pcbcraft_domain::geometry::{
     stadium_axis, AskedLengths, BoardGeometry, Change, CopperItem, GeometryError, Item, Nowhere,
@@ -69,11 +69,58 @@ impl Used {
     }
 
     /// The diameter and the drill of most of its vias.
-    fn usual_via(&self) -> Option<(f64, f64)> {
+    pub fn usual_via(&self) -> Option<(f64, f64)> {
         let vias = self.vias.iter().filter(|own| own.0 .1 < own.0 .0);
         let most = vias.max_by_key(|own| own.1)?;
         Some((millimetres(most.0 .0), millimetres(most.0 .1)))
     }
+
+    /// The copper of another net besides.
+    pub fn add(&mut self, other: &Self) {
+        for (width, length) in &other.tracks {
+            *self.tracks.entry(*width).or_default() += length;
+        }
+        for (sizes, count) in &other.vias {
+            *self.vias.entry(*sizes).or_default() += count;
+        }
+    }
+
+    /// The size of most vias below a diameter, and which share of all vias is
+    /// below it.
+    pub fn smaller_via(&self, diameter: f64) -> Option<((f64, f64), f64)> {
+        let mut small = self.clone();
+        small.vias.retain(|own, _| own.0 < nanometres(diameter));
+        let count = |used: &Self| used.vias.values().sum::<usize>() as f64;
+        Some((small.usual_via()?, count(&small) / count(self)))
+    }
+
+    /// The width of most of the track below a width, and which share of the
+    /// length is below it.
+    pub fn narrower(&self, width: f64) -> Option<(f64, f64)> {
+        let small = self.tracks.range(..nanometres(width));
+        let most = small
+            .clone()
+            .max_by(|one, other| one.1.total_cmp(other.1))?;
+        let length = small.map(|own| own.1).sum::<f64>();
+        Some((
+            millimetres(*most.0),
+            length / self.tracks.values().sum::<f64>(),
+        ))
+    }
+}
+
+/// The tracks and vias of each net that a board has some of, but for some.
+pub(super) fn used_on<'a>(
+    board: &'a BoardGeometry,
+    but: &BTreeSet<usize>,
+) -> BTreeMap<&'a str, Used> {
+    let mut nets: BTreeMap<&str, Used> = BTreeMap::new();
+    for (index, item) in board.copper.iter().enumerate() {
+        if let Some(net) = board.copper_net(index).filter(|_| !but.contains(&index)) {
+            nets.entry(net).or_default().add_copper(board, item);
+        }
+    }
+    nets
 }
 
 fn nanometres(mm: f64) -> u64 {
@@ -291,15 +338,7 @@ impl Draft {
 
     /// The tracks and vias of each net that has some.
     fn used(&self) -> BTreeMap<&str, Used> {
-        let mut nets: BTreeMap<&str, Used> = BTreeMap::new();
-        let gone = self.gone();
-        let base = self.base();
-        for (index, item) in base.copper.iter().enumerate() {
-            let Some(net) = base.copper_net(index).filter(|_| !gone.contains(&index)) else {
-                continue;
-            };
-            nets.entry(net).or_default().add_copper(base, item);
-        }
+        let mut nets = used_on(self.base(), &self.gone());
         for item in &self.items {
             if let Change::Track { net, .. } | Change::Via { net, .. } = &item.change {
                 nets.entry(net).or_default().add_change(&item.change);

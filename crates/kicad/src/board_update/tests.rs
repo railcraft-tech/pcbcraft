@@ -2,9 +2,12 @@ use std::fs;
 
 use pcbcraft_application::footprint;
 use pcbcraft_domain::board_update::{compare, parts_without_symbol, PlacedPart, Wishes};
+use pcbcraft_domain::schematic::Stamp;
 use serde_json::json;
 
+use super::pads::SETTINGS;
 use super::*;
+use crate::draft::mm;
 use crate::geometry::hidden;
 use crate::net::children;
 
@@ -343,6 +346,323 @@ fn a_part_gets_the_ids_that_its_library_does_not_have() {
     assert_eq!(ids.len(), 9);
     let ids: BTreeSet<&str> = ids.into_iter().flatten().collect();
     assert_eq!(ids.len(), 9, "{ids:?}");
+}
+
+/// [`BOARD`] with more in its first pad, after R1 got the footprint `id` of
+/// `libraries`.
+fn refreshed(
+    board: &str,
+    id: &str,
+    libraries: &[(&str, &str)],
+    reset_pads: bool,
+) -> (String, NewPart) {
+    let libraries = libraries.iter().map(|(id, text)| {
+        let own = FoundFootprint::Library(definition(text.to_string()).unwrap());
+        (id.to_string(), own)
+    });
+    let wishes = Wishes {
+        refresh: ["R1".to_string()].into(),
+        reset_pads,
+        ..Wishes::default()
+    };
+    let parts = [wanted("R1", id, ["A", ""])];
+    let placed = placed_board(board).unwrap();
+    let update = compare(&parts, &placed, &wishes);
+    let made = KiCad::from_env().updated(board, &parts, &placed, &update, &libraries.collect());
+    let mut made = made.unwrap();
+    follows(&parts, &made.text);
+    (made.text, made.made_anew.remove(0))
+}
+
+/// `pad name value library kept` of what was set on a part, in short.
+fn told(part: &NewPart) -> Vec<String> {
+    let settings = part.settings.iter().map(|own| {
+        let pad = own.pad.as_deref().unwrap_or("part");
+        let library = own.library.as_deref().unwrap_or("-");
+        format!("{pad} {} {} {library} {}", own.name, own.value, own.is_kept)
+    });
+    settings.collect()
+}
+
+/// What is set on a part of a board and on its pads.
+fn set_on(board: &str) -> Vec<Vec<String>> {
+    let form = footprints_of(board).unwrap()[0];
+    let all = settings_of(form.text(board)).unwrap().into_iter();
+    all.map(|own| {
+        let values = own.values.into_iter();
+        values
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect()
+    })
+    .collect()
+}
+
+#[test]
+fn what_was_set_on_a_pad_stays_when_its_part_gets_its_footprint_anew() {
+    let pad = "(layers \"B.Cu\" \"B.Mask\")\n\t\t\t(net \"A\")";
+    let own = "(layers \"B.Cu\" \"B.Mask\")\n\t\t\t(thermal_gap 0.40)\n\t\t\t(zone_connect 2)\n\t\t\t(teardrops\n\t\t\t\t(max_width 2)\n\t\t\t\t(enabled yes)\n\t\t\t)\n\t\t\t(net \"A\")";
+    let board =
+        BOARD
+            .replacen(pad, own, 1)
+            .replacen("(attr smd)", "(clearance 0.3)\n\t\t(attr smd)", 1);
+    let teardrops = "teardrops (max_width 2) (enabled yes)";
+    let all = [
+        vec!["clearance 0.3"],
+        vec![teardrops, "thermal_gap 0.4", "zone_connect 2"],
+        vec![],
+    ];
+    assert_eq!(set_on(&board), all);
+
+    let (made, part) = refreshed(&board, "own:R", &[("own:R", LIBRARY)], false);
+    assert_eq!(set_on(&made), all, "{made}");
+    let kept = [
+        "part clearance 0.3 - true".to_string(),
+        format!("1 {teardrops} - true"),
+        "1 thermal_gap 0.4 - true".into(),
+        "1 zone_connect solid - true".into(),
+    ];
+    assert_eq!(told(&part), kept);
+    // As KiCad writes it: what is set comes before the id of the pad.
+    assert!(
+        made.contains("\n\t\t\t(zone_connect 2)\n\t\t\t(uuid "),
+        "{made}"
+    );
+    assert!(
+        made.contains("\n\t\t(clearance 0.3)\n\t\t(attr smd)"),
+        "{made}"
+    );
+
+    // What the library says counts, and is told.
+    let corrected = LIBRARY.replacen("(uuid \"l7\")", "(zone_connect 0) (uuid \"l7\")", 1);
+    let (made, part) = refreshed(&board, "own:R", &[("own:R", &corrected)], false);
+    assert!(
+        set_on(&made)[1].contains(&"zone_connect 0".to_string()),
+        "{made}"
+    );
+    assert_eq!(told(&part)[3], "1 zone_connect solid none false");
+
+    // And whoever asks for it gets the pads of the library.
+    let (made, part) = refreshed(&board, "own:R", &[("own:R", LIBRARY)], true);
+    assert_eq!(set_on(&made), [[""; 0]; 3], "{made}");
+    let lost = kept.map(|own| own.replace("true", "false"));
+    assert_eq!(told(&part), lost);
+}
+
+/// One form that KiCad does not know makes it refuse the whole board.
+#[test]
+#[ignore = "runs the installed kicad-cli"]
+fn the_installed_kicad_reads_what_a_part_took_over() {
+    let teardrops = "(teardrops (best_length_ratio 0.5) (max_length 1) (best_width_ratio 1) \
+         (max_width 2) (curved_edges no) (filter_ratio 0.9) (enabled yes) \
+         (allow_two_segments yes) (prefer_zone_connections yes))";
+    let on_both = "(clearance 0.21) (solder_mask_margin 0.03) (solder_paste_margin -0.02) \
+         (solder_paste_margin_ratio -0.1) (zone_connect 2)";
+    let on_pad = format!(
+        "{on_both} (thermal_gap 0.4) (thermal_bridge_width 0.3) (thermal_bridge_angle 45) \
+         (die_length 0.7) (die_delay 0.1) {teardrops}"
+    );
+    let board = BOARD
+        .replacen("(attr smd)", &format!("{on_both} (attr smd)"), 1)
+        .replacen("(net \"A\")", &format!("{on_pad} (net \"A\")"), 1);
+    let (made, part) = refreshed(&board, "own:R", &[("own:R", LIBRARY)], false);
+    assert!(part.settings.iter().all(|own| own.is_kept), "{part:?}");
+    assert_eq!(part.settings.len(), 5 + SETTINGS.len());
+
+    let folder = ScratchDir::new("update-settings");
+    let path = folder.join("a.kicad_pcb");
+    fs::write(&path, &made).unwrap();
+    let words = ["pcb", "upgrade", "--force"].map(String::from);
+    let file = [path.display().to_string()];
+    let kicad = KiCad::from_env();
+    kicad.cli.run(&[&words[..], &file[..]].concat()).unwrap();
+    let read = fs::read_to_string(&path).unwrap();
+    assert_eq!(set_on(&read), set_on(&board), "{read}");
+}
+
+#[test]
+fn another_footprint_drops_what_was_set_on_the_pads_of_the_old_one_and_tells_it() {
+    let pad = "(net \"A\")\n\t\t\t(pintype";
+    let own = "(net \"A\")\n\t\t\t(clearance 0.2)\n\t\t\t(zone_connect 2)\n\t\t\t(pintype";
+    let board = BOARD.replacen(pad, own, 1);
+    // The clearance is from the library, so nobody set it.
+    let old = LIBRARY.replacen("(uuid \"l7\")", "(clearance 0.2) (uuid \"l7\")", 1);
+    let libraries = [("own:R", old.as_str()), ("own:R2", LIBRARY)];
+    let (made, part) = refreshed(&board, "own:R2", &libraries, false);
+    assert_eq!(set_on(&made), [[""; 0]; 3], "{made}");
+    assert_eq!(told(&part), ["1 zone_connect solid - false"]);
+    // Nobody knows that when the old library is not there.
+    let (_, part) = refreshed(&board, "own:R2", &libraries[1..], false);
+    let both = ["1 clearance 0.2 - false", "1 zone_connect solid - false"];
+    assert_eq!(told(&part), both);
+}
+
+/// Footprints are often drawn alike and differ in what is set on their pads.
+#[test]
+fn a_footprint_drawn_as_the_old_one_does_not_take_over_what_its_library_said() {
+    let old = LIBRARY.replacen("(uuid \"l7\")", "(clearance 0.2) (uuid \"l7\")", 1);
+    let libraries = [("own:R", old.as_str()), ("own:R2", LIBRARY)];
+    let (board, _) = refreshed(BOARD, "own:R", &libraries, false);
+    assert_eq!(set_on(&board)[1], ["clearance 0.2"]);
+    let (made, part) = refreshed(&board, "own:R2", &libraries, false);
+    assert_eq!(set_on(&made), [[""; 0]; 3], "{made}");
+    assert!(part.settings.is_empty(), "{part:?}");
+    // What somebody set there goes along, because the pads are the same.
+    let own = board.replacen("(clearance 0.2)", "(clearance 0.2) (zone_connect 2)", 1);
+    let (made, part) = refreshed(&own, "own:R2", &libraries, false);
+    assert_eq!(set_on(&made)[1], ["zone_connect 2"], "{made}");
+    assert_eq!(told(&part), ["1 zone_connect solid - true"]);
+}
+
+#[test]
+fn what_somebody_drew_on_a_part_is_named_when_its_footprint_goes() {
+    let pin = "\t\t(path \"/r1\")";
+    // One line of the library, turned with the part on the back, and one more.
+    let line = |from: &str, to: &str, layer: &str| {
+        format!(
+            "\t\t(fp_line (start {from}) (end {to}) (stroke (width 0.1) (type solid)) \
+             (layer \"{layer}\") (uuid \"{from}\"))\n"
+        )
+    };
+    let own = line("-1 2", "1 2", "B.SilkS");
+    let board = BOARD.replacen(pin, &format!("{own}{pin}"), 1);
+    let old = LIBRARY;
+    let libraries = [("own:R", old), ("own:R2", LIBRARY)];
+    let lost = |libraries: &[(&str, &str)]| refreshed(&board, "own:R2", libraries, false).1;
+    let expected: BTreeMap<String, usize> = [("B.SilkS".to_string(), 1)].into();
+    assert_eq!(lost(&libraries).lost_drawings, expected);
+    // Nobody knows who drew it when the old library is not there.
+    assert!(lost(&libraries[1..]).lost_drawings.is_empty());
+}
+
+#[test]
+fn a_board_gets_the_title_block_of_the_main_sheet_where_kicad_has_it() {
+    let title = |revision: &str, comment: &str| TitleBlock {
+        title: "Own \"x\"".into(),
+        stamp: Stamp {
+            revision: revision.into(),
+            comments: vec![String::new(), comment.into()],
+            ..Stamp::default()
+        },
+    };
+    let written = |board: &str, title: &TitleBlock| {
+        let placed = placed_board(board).unwrap();
+        let update = BoardUpdate {
+            title: placed.new_title(title),
+            ..BoardUpdate::default()
+        };
+        let made = KiCad::from_env().updated(board, &[], &placed, &update, &BTreeMap::new());
+        made.unwrap().text
+    };
+    let board = BOARD.replacen("\t(layers", "\t(paper \"A4\")\n\t(layers", 1);
+    let first = written(&board, &title("3", "by hand"));
+    let block =
+        "\t(paper \"A4\")\n\t(title_block\n\t\t(title \"Own \\\"x\\\"\")\n\t\t(rev \"3\")\n\
+                 \t\t(comment 2 \"by hand\")\n\t)\n\t(layers";
+    assert!(first.contains(block), "{first}");
+    assert_eq!(placed_board(&first).unwrap().title, title("3", "by hand"));
+    let second = written(&first, &title("4", ""));
+    assert_eq!(second, first.replacen("(rev \"3\")", "(rev \"4\")", 1));
+}
+
+#[test]
+fn a_text_that_somebody_moved_stays_with_another_footprint_of_the_same_size() {
+    // R1 as its library draws it. Its value is where the library has it, and its
+    // reference is not.
+    let (board, _) = refreshed(BOARD, "own:R", &[("own:R", LIBRARY)], false);
+    let board = board.replacen("(at 0 2 90)", "(at 0 -2 270)", 1);
+    let other = |by: f64| {
+        let text = LIBRARY.replace("(at 0 2 0)", "(at 0 2.5 0)");
+        let text = text.replace("(at -1.5 0)", "(at -1.4 0)");
+        let left = mm(-2.0 - by);
+        let text = text.replace("(start -2 ", &format!("(start {left} "));
+        text.replace("(end -2 ", &format!("(end {left} "))
+    };
+    let (same, large) = (other(0.4), other(0.8));
+    let place = |text: &str, field: &str| {
+        let prints = parse_board(text).unwrap().prints;
+        let is_it = |text: &pcbcraft_domain::geometry::Text| text.field.as_deref() == Some(field);
+        let mut texts = prints.into_iter().filter_map(|print| print.text);
+        let at = texts.find(is_it).unwrap().at;
+        [at.x, at.y].map(|own| (own * 1e3).round() / 1e3)
+    };
+    let before = place(&board, "Reference");
+    let libraries = [("own:R", LIBRARY), ("own:R2", &same), ("own:R3", &large)];
+
+    let (made, part) = refreshed(&board, "own:R2", &libraries, false);
+    assert_eq!(place(&made, "Reference"), before, "{made}");
+    assert!(part.reset_texts.is_empty(), "{part:?}");
+    // Nobody had moved the value, so it is where the new footprint has it.
+    assert_eq!(place(&made, "Value"), [7.5, 20.0], "{made}");
+
+    let (made, part) = refreshed(&board, "own:R3", &libraries, false);
+    assert_eq!(place(&made, "Reference"), [12.0, 20.0], "{made}");
+    assert_eq!(part.reset_texts, ["Reference"]);
+    // Nobody misses a text that was hidden.
+    let unseen = board.replacen("(layer \"B.SilkS\")", "(layer \"B.SilkS\") (hide yes)", 1);
+    let (_, part) = refreshed(&unseen, "own:R3", &libraries, false);
+    assert!(part.reset_texts.is_empty(), "{part:?}");
+}
+
+/// KiCad turns a text that would stand on its head by half a turn. Then it begins at
+/// its other end, and lies where it was.
+#[test]
+fn a_text_that_kicad_turned_was_not_moved_by_anybody() {
+    let usual = "(at 0 2 0) (layer \"F.Fab\") (uuid \"l2\") (effects (font (size 1 1))";
+    let left = format!("{usual} (justify left)");
+    let library = LIBRARY.replacen(usual, &left, 1);
+    let other = library.replace("(at 0 2 0)", "(at 0 2.5 0)");
+    let other = other.replace("(at -1.5 0)", "(at -1.4 0)");
+    let libraries = [("own:R", library.as_str()), ("own:R2", &other)];
+    // R1 is on the back and turned by 90 degrees. This is how its value lies there.
+    let placed = |turn: &str, side: &str| {
+        let (board, _) = refreshed(BOARD, "own:R", &[("own:R", LIBRARY)], false);
+        let usual = "(at 0 2 90)\n\t\t\t(layer \"B.Fab\")";
+        assert!(board.contains(usual), "{board}");
+        let own = format!(
+            "(at 0 -2 {turn}) (layer \"B.Fab\") (effects (font (size 1 1)) (justify {side} mirror))"
+        );
+        board.replacen(usual, &own, 1)
+    };
+    let value = |board: &str| {
+        let (made, part) = refreshed(board, "own:R2", &libraries, false);
+        assert!(part.reset_texts.is_empty(), "{part:?}");
+        let prints = parse_board(&made).unwrap().prints.into_iter();
+        let mut texts = prints.filter_map(|print| print.text);
+        let value = texts.find(|text| text.field.as_deref() == Some("Value"));
+        let at = value.unwrap().at;
+        [at.x, at.y].map(|own| (own * 1e3).round() / 1e3)
+    };
+    // Where the new footprint has it.
+    assert_eq!(value(&placed("270", "left")), [7.5, 20.0]);
+    assert_eq!(value(&placed("90", "right")), [7.5, 20.0]);
+    // With its old beginning it reaches to the other side, so somebody turned it.
+    assert_eq!(value(&placed("90", "left")), [8.0, 20.0]);
+}
+
+/// Older versions of pcbcraft copied parts from libraries without ids as they
+/// were.
+#[test]
+fn a_refreshed_part_gets_the_ids_that_its_texts_never_had() {
+    let board = ["r", "v", "n"].iter().fold(BOARD.to_string(), |text, own| {
+        text.replacen(&format!("\t\t\t(uuid \"p1{own}\")\n"), "", 1)
+    });
+    let ids = |text: &str| -> Vec<Option<String>> {
+        let prints = parse_board(text).unwrap().prints.into_iter();
+        prints.map(|print| print.id).collect()
+    };
+    assert_eq!(ids(&board), [None, None, None]);
+    let wishes = Wishes {
+        refresh: ["R1".to_string()].into(),
+        ..Wishes::default()
+    };
+    let parts = [wanted("R1", "own:R", ["A", ""])];
+    let placed = placed_board(&board).unwrap();
+    let update = compare(&parts, &placed, &wishes);
+    let made = KiCad::from_env().updated(&board, &parts, &placed, &update, &library());
+    let made = made.unwrap().text;
+    let ids: BTreeSet<String> = ids(&made).into_iter().flatten().collect();
+    assert_eq!(ids.len(), 3, "{made}");
+    assert!(made.contains("(at 3 3 90)"), "{made}");
 }
 
 /// Whether a part can be moved depends on what its footprint has, so many kinds

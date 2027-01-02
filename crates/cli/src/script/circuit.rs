@@ -138,7 +138,9 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         "transient",
         |own: &mut Circuit, args: Map| -> Fallible<Transient> {
             let result = own.run(args, |own, ngspice, args, limit| {
-                own.transient(ngspice, args, limit)
+                let result = own.transient(ngspice, args, limit)?;
+                let notes = measure::curve_notes(&result);
+                Ok((result, notes))
             });
             let result = result.map_err(|err| wrong("transient", format!("{err:#}")))?;
             Ok(Transient(Rc::new(result)))
@@ -163,7 +165,8 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         "gain",
         |own: &mut Circuit, source: &str, net: &str, args: Map| -> Fallible<Dynamic> {
             let answer = own.run(args, |own, ngspice, args, limit| {
-                own.gain(ngspice, source, net, args, limit)
+                let answer = own.gain(ngspice, source, net, args, limit)?;
+                Ok((answer, own.bias_notes(ngspice, limit)?))
             });
             let answer = answer.map_err(|err| wrong("gain", format!("{err:#}")))?;
             dynamic("Circuit.gain", answer)
@@ -304,22 +307,25 @@ impl Circuit {
         rhai::serde::to_dynamic(self.model.parts()).map_err(|err| err.to_string())
     }
 
-    /// Asks ngspice, and says what the circuit does not know.
+    /// Asks ngspice, and says what the circuit does not know. `ask` gives the answer
+    /// with what else has to be said about it.
     fn run<A: DeserializeOwned, T>(
         &self,
         args: Map,
-        ask: impl FnOnce(&Model, &Ngspice, &A, Duration) -> anyhow::Result<T>,
+        ask: impl FnOnce(&Model, &Ngspice, &A, Duration) -> anyhow::Result<(T, Vec<String>)>,
     ) -> anyhow::Result<T> {
         let args = arguments(args.into())?;
         let ngspice = programs::ngspice(&self.session.scratch)?;
-        let answer = ask(&self.model, &ngspice, &args, self.session.clock.left())?;
+        let (answer, notes) = ask(&self.model, &ngspice, &args, self.session.clock.left())?;
         self.session.leaves_out(self.model.gaps());
+        self.session.leaves_out(notes);
         Ok(answer)
     }
 
     fn impedance(&self, net: &str, against: Option<&str>, args: Map) -> Fallible<Dynamic> {
         let answer = self.run(args, |own, ngspice, args, limit| {
-            own.impedance(ngspice, net, against, args, limit)
+            let answer = own.impedance(ngspice, net, against, args, limit)?;
+            Ok((answer, own.bias_notes(ngspice, limit)?))
         });
         let answer = answer.map_err(|err| wrong("impedance", format!("{err:#}")))?;
         dynamic("Circuit.impedance", answer)

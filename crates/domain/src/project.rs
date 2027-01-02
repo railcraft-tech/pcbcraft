@@ -32,7 +32,7 @@ impl Project {
         source
             .and_then(Path::file_stem)
             .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "plytka".to_string())
+            .unwrap_or_else(|| "board".to_string())
     }
 }
 

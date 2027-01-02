@@ -11,6 +11,7 @@ use crate::closed_board::COPPER;
 use crate::geometry::holds;
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{child, child_atom, is_locked, item_id};
+use crate::title_block::title_block;
 use crate::variants;
 
 /// KiCad looks for matching footprints with this. It is no field.
@@ -31,6 +32,7 @@ pub(super) fn placed_board(text: &str) -> Result<PlacedBoard> {
     for item in children(&board) {
         match head(item) {
             Some("footprint") => placed.parts.push(placed_part(item)),
+            Some("title_block") => placed.title = title_block(item),
             Some(kind) if kind == "zone" || COPPER.contains(&kind) => {
                 if let Some(net) = child_atom(item, "net") {
                     let own = copper.entry(net.to_string()).or_default();

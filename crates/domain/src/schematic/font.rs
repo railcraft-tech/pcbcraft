@@ -61,6 +61,29 @@ const WIDTHS: [(u32, &[u8]); 7] = [
 /// A letter that the table does not have, such as a Chinese one.
 const UNKNOWN_WIDTH: u8 = 31;
 
+/// Where the middle of the pen goes for each letter from `!` on, in steps: from
+/// where the letter starts to its left and its right end, and from the line up
+/// to its lower and its upper end. Measured from KiCad's drawings.
+#[rustfmt::skip]
+const DRAWN: [[i8; 4]; 94] = [
+    [4, 6, 0, 21], [4, 12, 17, 21], [2, 19, -4, 23], [4, 16, -3, 24], [4, 20, 0, 21], [5, 22, 0, 21],
+    [4, 6, 17, 21], [5, 11, -8, 24], [3, 9, -8, 24], [3, 13, 12, 21], [5, 21, 0, 16], [4, 6, -3, 1],
+    [5, 21, 8, 8], [4, 6, 0, 2], [2, 20, -5, 22], [4, 16, 0, 21], [4, 16, 0, 21], [3, 16, 0, 21],
+    [3, 16, 0, 21], [4, 17, 0, 22], [4, 16, 0, 21], [4, 16, 0, 21], [3, 17, 0, 21], [4, 16, 0, 21],
+    [4, 16, 0, 21], [4, 6, 0, 13], [4, 6, -3, 13], [5, 21, 2, 14], [5, 21, 5, 11], [5, 21, 2, 14],
+    [4, 14, 0, 21], [4, 23, -3, 17], [2, 16, 0, 21], [5, 17, 0, 21], [4, 17, 0, 21], [5, 17, 0, 21],
+    [5, 15, 0, 21], [5, 15, 0, 21], [4, 17, 0, 21], [5, 17, 0, 21], [5, 5, 0, 21], [3, 11, 0, 21],
+    [5, 17, 0, 21], [5, 15, 0, 21], [5, 19, 0, 21], [5, 17, 0, 21], [4, 18, 0, 21], [5, 17, 0, 21],
+    [4, 19, -2, 21], [5, 17, 0, 21], [4, 16, 0, 21], [2, 14, 0, 21], [5, 17, 0, 21], [2, 16, 0, 21],
+    [3, 21, 0, 21], [3, 17, 0, 21], [2, 16, 0, 21], [3, 17, 0, 21], [6, 11, -7, 23], [-2, 16, -4, 23],
+    [3, 8, -7, 23], [2, 10, 19, 22], [0, 16, -2, -2], [2, 5, 19, 22], [4, 14, 0, 14], [5, 15, 0, 21],
+    [4, 14, 0, 14], [4, 14, 0, 21], [4, 14, 0, 14], [2, 10, 0, 21], [4, 14, -7, 14], [5, 14, 0, 21],
+    [4, 6, 0, 21], [1, 6, -7, 21], [5, 13, 0, 21], [5, 8, 0, 21], [5, 23, 0, 14], [5, 14, 0, 14],
+    [4, 15, 0, 14], [5, 15, -7, 14], [4, 14, -7, 14], [5, 11, 0, 14], [4, 13, 0, 14], [2, 10, 0, 21],
+    [5, 14, 0, 14], [3, 13, 0, 14], [3, 19, 0, 14], [3, 14, 0, 14], [3, 13, -7, 14], [3, 14, 0, 14],
+    [4, 11, -8, 24], [10, 10, -7, 23], [3, 10, -8, 24], [2, 12, 8, 10],
+];
+
 /// How many steps a letter reaches below the line.
 fn depth(letter: char) -> i64 {
     match letter {
@@ -186,6 +209,73 @@ impl Style {
     }
 }
 
+/// How the letters of a text are drawn, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Letters {
+    pub width: f64,
+    pub height: f64,
+    pub pen: f64,
+    /// They lean to the right by an eighth of their height.
+    pub is_italic: bool,
+}
+
+/// How far the middle of the pen goes from the anchor of a text, in millimetres: to its
+/// left, right, upper, and lower end. The room that the font leaves beside a letter is
+/// not in it. `None` for a text with marked parts, such as a bar over some letters, or
+/// with a letter that nobody measured.
+pub fn strokes(text: &str, letters: Letters, across: Align, down: Align) -> Option<[f64; 4]> {
+    let Letters {
+        width, height, pen, ..
+    } = letters;
+    let steps = |own: i8| f64::from(own) / STEPS as f64;
+    let lean = if letters.is_italic { height / 8.0 } else { 0.0 };
+    // They lean around a line that is one step above their feet.
+    let leans = |own: i8| steps(own - 1) * lean;
+    let text = shown(text);
+    let lines: Vec<&str> = text.split('\n').collect();
+    // These factors are KiCad's own, and its letters stand a step lower.
+    let block = 1.17 + LINE * (lines.len() - 1) as f64;
+    let first = 1.0 + 1.0 / STEPS as f64;
+    let first = match down {
+        Align::Start => first,
+        Align::Centre => first - block / 2.0,
+        Align::End => first - block,
+    };
+    let mut ends: Option<[f64; 4]> = None;
+    for (index, line) in lines.iter().enumerate() {
+        let foot = (first + LINE * index as f64) * height - pen * 0.052;
+        let length = advance(line) * width;
+        let mut at = match across {
+            Align::Start => pen / 1.52,
+            Align::Centre => -length / 2.0,
+            Align::End => -length - pen / 1.52,
+        };
+        for letter in line.chars() {
+            if letter != ' ' {
+                let place = u32::from(letter).checked_sub(u32::from('!'))?;
+                let [left, right, low, high] = *DRAWN.get(place as usize)?;
+                let own = [
+                    at + steps(left) * width + leans(low),
+                    at + steps(right) * width + leans(high),
+                    foot - steps(high) * height,
+                    foot - steps(low) * height,
+                ];
+                ends = Some(ends.map_or(own, |ends| {
+                    [
+                        ends[0].min(own[0]),
+                        ends[1].max(own[1]),
+                        ends[2].min(own[2]),
+                        ends[3].max(own[3]),
+                    ]
+                }));
+            }
+            at += f64::from(width_of(letter)) / STEPS as f64 * width;
+        }
+    }
+    let is_marked = ["~{", "_{", "^{"].iter().any(|mark| text.contains(mark));
+    ends.filter(|_| !is_marked)
+}
+
 /// How far the pen gets with a line of text, in text sizes.
 fn advance(line: &str) -> f64 {
     let mut steps = 0.0;
@@ -264,6 +354,44 @@ mod tests {
         assert!(style.ink("V_{CC}").width() < style.ink("VCC").width());
         assert_eq!(style.ink("A{slash}B"), style.ink("A/B"));
         assert!(style.ink("a\nb").height() > 2 * Style::SIZE);
+    }
+
+    /// The places are those in a Gerber file that KiCad made of these texts, in
+    /// the size 2.1 mm, where a step is a tenth of a millimetre.
+    #[test]
+    fn the_pen_goes_where_kicad_draws() {
+        let letters = |pen| Letters {
+            width: 2.1,
+            height: 2.1,
+            pen,
+            is_italic: false,
+        };
+        let is = |text: &str, pen: f64, across, down, wanted: [f64; 4]| {
+            let ends = strokes(text, letters(pen), across, down).unwrap();
+            for (own, wanted) in ends.iter().zip(wanted) {
+                assert!((own - wanted).abs() < 1e-4, "{text} {ends:?}");
+            }
+        };
+        let middle = Align::Centre;
+        is("HH", 0.1, middle, middle, [-1.7, 1.7, -1.1337, 0.9663]);
+        is("C25", 0.1, middle, middle, [-2.65, 2.65, -1.1337, 0.9663]);
+        is("C25", 0.315, middle, middle, [-2.65, 2.65, -1.1449, 0.9551]);
+        let after = [0.5658, 5.8658, -1.2337, 0.9663];
+        is("R24", 0.1, Align::Start, middle, after);
+        let before = [-5.6658, -0.3658, -1.2337, 0.9663];
+        is("R24", 0.1, Align::End, middle, before);
+        let above = [0.2658, 1.6658, -2.3622, -0.2622];
+        is("A", 0.1, Align::Start, Align::End, above);
+        for text in ["~{CS}", "V_{CC}", "10k\u{3a9}", " "] {
+            assert_eq!(strokes(text, letters(0.1), middle, middle), None, "{text}");
+        }
+        // The pen keeps narrow letters as far from the anchor as wide ones.
+        let narrow = Letters {
+            width: 1.05,
+            ..letters(0.1)
+        };
+        let [left, ..] = strokes("R24", narrow, Align::Start, middle).unwrap();
+        assert!((left - 0.0658 - 0.25).abs() < 1e-4, "{left}");
     }
 
     #[test]

@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use pcbcraft_application::export::Title;
 use pcbcraft_domain::project::Project;
+use pcbcraft_domain::schematic::TitleBlock;
 
 use crate::form::Form;
-use crate::net::collect_sheets;
+use crate::net::{collect_sheets, parse_sexp};
+use crate::title_block::title_block;
 
 /// The files of a project that are there: the project, its own rules, every sheet
 /// of the schematic, and the board. Libraries are not among them.
@@ -24,7 +25,7 @@ pub fn files_of(project: &Project) -> Vec<PathBuf> {
 }
 
 /// The title block of a sheet or a board. A text variable in it stays as it is.
-pub fn title_of(path: &Path, text: &str) -> Option<Title> {
+pub fn title_of(path: &Path, text: &str) -> Option<TitleBlock> {
     let extension = path.extension()?.to_str()?;
     if !["kicad_sch", "kicad_pcb"].contains(&extension) {
         return None;
@@ -39,15 +40,7 @@ pub fn title_of(path: &Path, text: &str) -> Option<Title> {
         }
         next = Form::at(text, own.end);
     };
-    let row = |key: &str| {
-        let own = block.child(text, key);
-        own.and_then(|own| own.string(text, 0)).unwrap_or_default()
-    };
-    Some(Title {
-        title: row("title"),
-        revision: row("rev"),
-        date: row("date"),
-    })
+    Some(title_block(&parse_sexp(block.text(text)).ok()?))
 }
 
 #[cfg(test)]
@@ -91,7 +84,8 @@ mod tests {
         let text = r#"(kicad_pcb (version 1) (title_block (title "Own (x) \"y\"") (date "2026-12-30") (rev "C")) (net 0 ""))"#;
         let title = title_of(Path::new("own.kicad_pcb"), text).unwrap();
         assert_eq!(title.title, "Own (x) \"y\"");
-        assert_eq!((&*title.revision, &*title.date), ("C", "2026-12-30"));
+        let stamp = &title.stamp;
+        assert_eq!((&*stamp.revision, &*stamp.date), ("C", "2026-12-30"));
         assert_eq!(
             title_of(Path::new("own.kicad_pcb"), "(kicad_pcb (net 0 \"\"))"),
             None

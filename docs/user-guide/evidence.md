@@ -45,6 +45,7 @@ It does not take a saved report of `tests run --format json`. Such a report does
 | Not part of this run | Test files that `--group` or `--name` left out |
 | Warnings | Somebody has to judge these |
 | Skipped | `tests.skipped` in `pcbcraft.yaml` names the line, or the file of the test turns it off. Write down why |
+| Nobody asked for | Checks that are off until the file of a test turns them on, such as `harmonic-limits`. They do not count as tests |
 | In order | What each test measured, and its limit where it knows both. "Nothing found" is only about what the test looks at |
 | Charts | What [`Simulation`](tests/Simulation.md), [`PortImmunity`](tests/PortImmunity.md), and [`FrequencyResponse`](tests/FrequencyResponse.md) calculated and [`SpectrumLimits`](tests/SpectrumLimits.md) read, over the time or the frequencies that the test looks at. The dashed line is the limit. Energy has no curve |
 | What the tests say about themselves | What they left out or assumed |

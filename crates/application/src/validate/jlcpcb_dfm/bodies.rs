@@ -1,21 +1,25 @@
 //! Component bodies: distance to the board edge and to each other.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 
+use pcbcraft_domain::footprint::Footprint;
 use pcbcraft_domain::geometry::{
-    filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Shape,
-    Window,
+    filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Window,
 };
 
+use crate::geometry::body_shapes;
+
 use super::edge::{BoardEdge, Gap};
-use super::{Band, Check, Site, Spec, CONTACT};
+use super::{is_contact, references_of, Band, Check, Site, Spec, CONTACT};
 
 const BODY_EDGE_MM: f64 = 2.5;
 
 /// A part closer to an edge than the machine that places the parts can hold the
 /// board. One that no machine places is only named: somebody still has to solder
-/// it there.
-pub(super) fn body_edge_line(board: &BoardGeometry, by_hand: &HashSet<&str>, spec: &Spec) -> Check {
+/// it there. What is only copper has no body.
+pub(super) fn body_edge_line(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Check {
+    let by_hand = references_of(parts, |part| !part.is_placed());
+    let only_copper = references_of(parts, Footprint::is_only_copper);
     let Some(edge) = BoardEdge::of(board) else {
         return Check::new("body-to-edge", Vec::new());
     };
@@ -33,7 +37,8 @@ pub(super) fn body_edge_line(board: &BoardGeometry, by_hand: &HashSet<&str>, spe
         }
     }
     for body in bodies {
-        if spec.allow_overhang.contains(&body.reference) {
+        let is_body = !only_copper.contains(body.reference.as_str());
+        if !is_body || spec.allow_overhang.contains(&body.reference) {
             continue;
         }
         for (side, gap) in edge.gaps(&body.outlines, BODY_EDGE_MM) {
@@ -105,7 +110,7 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Check {
                     best = best.min(filled_separation(left, right).distance);
                 }
             }
-            if best < CONTACT {
+            if is_contact(best) {
                 let site = Band::fail("", CONTACT).site(0.0, &[], || {
                     format!("{} overlaps {}", body.reference, other.reference)
                 });
@@ -163,31 +168,6 @@ fn bodies(board: &BoardGeometry) -> Vec<Body> {
             }
         })
         .collect()
-}
-
-/// What shows the body of each part: the drawings on its fabrication layer, or
-/// else its courtyard. Every part here has at least one.
-pub(crate) fn body_shapes(board: &BoardGeometry) -> BTreeMap<String, Vec<&Shape>> {
-    // Sorted by reference, so the report lists pairs in the same order every run.
-    let mut groups: BTreeMap<String, Vec<&Shape>> = BTreeMap::new();
-    for shape in &board.shapes {
-        let Some(reference) = shape.reference.clone() else {
-            continue;
-        };
-        // A text is as long as its words, whatever the size of the part.
-        if shape.text_height_mm.is_some() {
-            continue;
-        }
-        if shape.layer.ends_with(".Fab") || shape.layer.contains("CrtYd") {
-            groups.entry(reference).or_default().push(shape);
-        }
-    }
-    for shapes in groups.values_mut() {
-        if shapes.iter().any(|shape| shape.layer.ends_with(".Fab")) {
-            shapes.retain(|shape| shape.layer.ends_with(".Fab"));
-        }
-    }
-    groups
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

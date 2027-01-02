@@ -53,6 +53,7 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
             TestStatus::Failed => self.paint("31", "✗"),
             TestStatus::Warning => self.paint("33", "!"),
             TestStatus::Skipped => self.paint("33", "s"),
+            TestStatus::Off => self.paint("90", "-"),
         };
         let (head, tail) = if line.subtest {
             (line.group.clone(), format!(".{}", line.name))
@@ -61,10 +62,10 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
         };
         let group = self.paint("35", &head);
         let name = self.paint("37", &tail);
-        let time = if line.status == TestStatus::Skipped {
-            self.paint("33", "(skipped)")
-        } else {
-            self.paint("90", &format!("({:.2}s)", line.duration.as_secs_f64()))
+        let time = match line.status {
+            TestStatus::Skipped => self.paint("33", "(skipped)"),
+            TestStatus::Off => self.paint("90", "(off by default)"),
+            _ => self.paint("90", &format!("({:.2}s)", line.duration.as_secs_f64())),
         };
         self.emit(&format!("{mark} {group}{name} {time}"));
         if line.status == TestStatus::Failed || line.status == TestStatus::Warning {

@@ -8,6 +8,24 @@ pcbcraft reads the saved files of a project. The commands here bring a finished 
 
 Plan changes with the [geometry commands](geometry.md) and [scripts](scripting.md). They answer in milliseconds, name what is in the way, and need no running KiCad.
 
+## A new project
+
+```bash
+pcbcraft project new amplifier
+pcbcraft project new boards/amplifier
+```
+
+This makes `amplifier.kicad_pro`, `.kicad_sch`, and `.kicad_pcb`, as *File > New Project* does it in KiCad 10: an empty schematic, an empty board with two copper layers, and KiCad's usual rules and net class. Folders on the way are made too. When one of the files is there already, nothing is written.
+
+Then, in this order:
+
+1. `pcbcraft stackup apply` gives the board its layers. See [Stackups](stackups.md).
+2. `pcbcraft board setup jlcpcb` sets the rules of the fabricator, which depend on the number of layers. See [Board setup](board-setup.md).
+3. A script [draws the schematic](scripting-api/SchematicDraft.md).
+4. `pcbcraft kicad update-pcb --apply` brings its parts into the board. See [Update the board from the schematic](#update-the-board-from-the-schematic).
+
+Give each project a folder of its own. In a folder with two, every command has to be told which one it is about.
+
 ### Turning the API on
 
 A board that is open in KiCad needs it. A board that is not open and the schematic do not, but with it the schematic editor of KiCad 11 can stay open.
@@ -96,7 +114,9 @@ A draft can hold new tracks, vias, moved parts, and removed tracks together. So 
 | `items` | Each change with its number, `kind`, `net` or `ref`, and the `ids` of its tracks and vias, or of its part, in KiCad. Removed tracks have their `nets` and their number, `removed` |
 | `violations` | The rules of pcbcraft that the draft breaks |
 | `opens` | Nets that the draft leaves in more pieces than on the board, also with the pours filled again. The DRC then finds a connection missing |
-| `drc` | What KiCad's DRC reports more or less than before: `errors`, `appeared`, `gone`, `unrouted`, and `total`, as in [`verify`](scripting-api/Draft.md#verify). `netChanged` lists new copper that took another net when the zones were filled |
+| `stillOpen` | The other nets that are in several pieces. They were so before, and the DRC counts them in `unrouted` |
+| `alreadyThere` | New tracks and vias that are on the board already, with the same net, layer, width, and ends. They are left out, so the change does not have them: taking it back leaves them on the board. Each has `change`, `kind`, `net`, and its place. When the draft has nothing else, `apply` ends with an error |
+| `drc` | What KiCad's DRC reports more or less than before: `errors`, `appeared`, `gone`, `stayed`, `unrouted`, and `total`, as in [`verify`](scripting-api/Draft.md#verify). `stayed` names the errors that the board had before. `netChanged` lists new copper that took another net when the zones were filled |
 
 An error (exit code 1) means that nothing was changed. The DRC takes seconds, 10 to 20 on a large board.
 
@@ -248,6 +268,8 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 |---|---|
 | `--apply` | Write the board |
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
+| `--reset-pads` | Take the pads of these parts as the library has them, without [what was set on them](#what-was-set-on-the-pads) on the board |
+| `--title` | Take over the [title block](#the-title-block) of the main sheet |
 | `--footprint REF=LIBRARY:NAME` | Another footprint for a part that is only on the board, such as a hole without a symbol. Can be given more than once. A part with a symbol gets its footprint in the schematic |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
 | `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
@@ -262,10 +284,29 @@ The fields of the symbol win over those of the footprint, also when they are emp
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
 - The fields of a new footprint look as on the board already: when more than half of the parts with the same footprint hide their reference, or have it at another place or in another size, a new part has it so too. Each of these is asked by itself. Otherwise it is as in the library.
-- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place too when the footprint is only taken anew, or when another one is drawn the same.
+- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place and look too when the footprint is only taken anew, or when another one is drawn the same. With any other footprint a text that somebody moved or changed on the board stays as it is when the new part is as large as the old one, within 0.5 mm at each side. Otherwise it goes where the new footprint has it, and `notes` names it. Lines and texts that somebody added to the footprint on the board go with the old one. `notes` counts them by layer, as far as the library of the old footprint is there.
 - A part that is only on the board keeps its reference, fields, marks, and the nets of its pads by their numbers too. A value that was the name of the old footprint becomes that of the new one. When several parts have the same reference, such as `REF**`, the answer names their ids, and `--footprint` takes an id in place of the reference. A new pad has no net, and `notes` says so: only a symbol can give it one.
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
+
+#### The title block
+
+KiCad's own update leaves the title block of the board alone, so its revision easily stays the old one. The Gerber job file and the drawings of the board have it from there. `titleBlock` in the answer lists the rows that the main sheet has in another way, with `what`, `from`, and `to`, and a note says so. `--title` takes them over. A row that is empty in the sheet stays as the board has it.
+
+#### What was set on the pads
+
+On the board a pad can have settings of its own: how it joins a zone, a clearance, the margins of its mask and paste, teardrops, and its length in the package. The footprint can have some of them for all of its pads. No drawing shows them, so `padSettings` lists them for every part that gets a footprint:
+
+- A footprint that is taken anew leaves them on the pads with the same number, where the library says nothing about them. What the library says counts, and the list names it in `library`.
+- Another footprint does not take them over. The list names what somebody had set, so that you can set it again where the board still needs it.
+- `--reset-pads` takes them away. Use it after a footprint was corrected by taking such a setting out of it. Nothing else tells you that the board still has it.
+
+| Key | Meaning |
+|---|---|
+| `ref`, `pads` | The part, and the numbers of its pads. `pads` is `null` for a setting of the footprint |
+| `setting`, `value` | The name as in KiCad's file, such as `zone_connect`, `clearance`, or `thermal_gap`, and what was set. `zone_connect` is `solid`, `thermal`, `thermal_through` (only through pads have bridges), or `none` |
+| `library` | What the library says instead, or `null` |
+| `kept` | The new pads have it |
 
 With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is written when its DRC finds no new errors, and the one from before is in `backup`. Missing connections do not count, because new parts have no tracks yet.
 
@@ -282,15 +323,17 @@ The answer:
 | `change` | Parts whose value, footprint, reference, marks, or nets change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
 | `fields` | Changes of the other fields, such as `Description` and `LCSC`, which the copper does not depend on: `field`, `from` (`null` when the part does not have it), `to`, and `refs`, all parts that get this change |
 | `variants` | Variants that the list of the board gets |
+| `titleBlock` | Rows of the [title block](#the-title-block) that are not as in the main sheet |
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
 | `leftOnPads` | Tracks and vias that are still on a pad which got another net or footprint: `pad` (`R79.1`), its `net`, the `nets` of that copper, `tracks`, `vias`, `lengthMm`, and `ids`, up to the next pad or branch. [`d.unroute`](scripting-api/Draft.md#unroutewhat) takes the `ids`, or the `pad`. After `--apply` it is what KiCad left so: a track that meets no pad of its old net gets that of the pad |
+| `padSettings` | [What was set on the pads](#what-was-set-on-the-pads) of parts that get a footprint, and whether they keep it |
 | `notes` | What somebody has to look at, such as a pin that has no pad or a symbol that names no footprint |
 | `problems` | Why nothing was changed. Empty when `ok` |
 | `saved`, `takenBack`, `kept` | How an update with `--apply` ended. At most one is true |
 | `backup` | Where the board from before is, when the new one was saved |
-| `parity`, `drc` | With `--apply`: where KiCad still sees a difference to the schematic, and what is new in the DRC |
+| `parity`, `drc` | With `--apply`: where KiCad still sees a difference to the schematic, and what is new in the DRC. `stayed` in `drc` names the errors that the board had before, such as a track that is too near since its pad got another net |
 
 The format of the board has to be that of the installed `kicad-cli`, as for [every change of the file](#a-board-that-is-not-open).
 
@@ -300,6 +343,6 @@ KiCad cannot undo what was written into the files of the sheets, so pcbcraft can
 
 ### Files that appear beside the project
 
-- `.pcbcraft/kicad/` holds what is needed to take the last change back, the copy of a change that was kept, and the board from before a change of its file. It does not belong in version control.
+- `.pcbcraft/kicad/` holds what is needed to take the last change back, the copy of a change that was kept, and the board from before a change of its file. It does not belong in version control, and the `.gitignore` in `.pcbcraft/` leaves it out.
 - `.kicad_prl` keeps the view settings of one person. `kicad-cli` writes it too when it reads a board.
 - `.kicad_pro` can change with a board, because KiCad writes it whenever it saves one.

@@ -21,6 +21,10 @@ mod printer;
 mod script;
 mod show_part;
 
+/// The version with the commit that it was built from, such as `0.1.0 (a03e14b)`.
+/// There are many builds of one version.
+pub const VERSION: &str = env!("PCBCRAFT_VERSION");
+
 const CPL_HELP: &str = "\
 Corrects rotation and offset from the rotation database and corrections.yaml, then writes the five JLCPCB columns.
 Running it again on an already corrected file mirrors the bottom a second time.
@@ -29,7 +33,7 @@ Running it again on an already corrected file mirrors the bottom a second time.
 #[derive(Parser)]
 #[command(
     name = "pcbcraft",
-    version,
+    version = VERSION,
     about = "KiCad board export, checks, and ordering"
 )]
 struct Cli {
@@ -39,6 +43,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// A KiCad project that is not there yet.
+    Project {
+        #[command(subcommand)]
+        kind: ProjectKind,
+    },
     /// KiCad board settings.
     Board {
         #[command(subcommand)]
@@ -126,6 +135,12 @@ enum Command {
     },
     /// Serve the same commands over MCP on standard input and output.
     Mcp(commands::programs::Switches),
+}
+
+#[derive(Subcommand)]
+enum ProjectKind {
+    /// Make a project with an empty schematic and an empty board.
+    New(commands::project::ProjectNewArgs),
 }
 
 #[derive(Subcommand)]
@@ -296,7 +311,8 @@ enum ExportKind {
 enum PartsKind {
     /// Alternatives from a YAML spec.
     Alternatives(AltArgs),
-    /// Search the JLCPCB assembly catalog.
+    /// Search the JLCPCB assembly catalog. It does not say whether a value is a
+    /// typical one or a limit: compare parts by their datasheets.
     Search(SearchArgs),
     /// Download an EasyEDA footprint and 3D model.
     DownloadModel(DownloadArgs),
@@ -308,7 +324,8 @@ enum PartsKind {
 enum ComponentsKind {
     /// Fetch LCSC and PCBWay cards for parts on the schematic.
     Sync(SyncArgs),
-    /// Print one catalog card from the local database as JSON.
+    /// Print one catalog card from the local database as JSON. Its stock and price are
+    /// of the day `fetchedAt`; `parts search` has those of now.
     Show(ShowArgs),
 }
 
@@ -479,6 +496,9 @@ fn run() -> Result<()> {
         },
         Command::Panel { kind } => match kind {
             PanelKind::Make(args) => emit(commands::panel::make(&cwd, args)),
+        },
+        Command::Project { kind } => match kind {
+            ProjectKind::New(args) => emit(commands::project::new(&cwd, &args)),
         },
         Command::Stackup { kind } => match kind {
             StackupKind::List(args) => emit(commands::stackup::list(&cwd, &args)),

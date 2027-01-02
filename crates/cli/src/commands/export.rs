@@ -25,7 +25,8 @@ use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
 use pcbcraft_kicad::panel::{self, PanelBoard};
 use pcbcraft_kicad::placement_files::corrections_beside;
-use pcbcraft_kicad::project::{require_file, resolve_in};
+use pcbcraft_kicad::project::{require_file, resolve_in, schematic_of};
+use pcbcraft_kicad::project_files::title_of;
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
 use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::KiCad;
@@ -184,7 +185,7 @@ fn bills(
             bail!("a panel of several boards takes the schematic of each one, so leave out --schematic")
         }
         Some(of) if named.is_none() => of.schematics(),
-        _ => vec![project.schematic.clone().context("no schematic")?],
+        _ => vec![schematic_of(project)?.to_path_buf()],
     };
     let choices = match &of {
         Some(of) => choices_of(choices, &of.parts)?,
@@ -517,10 +518,42 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let file = Outcome::file(name, MediaType::Zip, bytes, target);
     let notes = [
         panel_note(board),
+        revision_note(&project, board),
         variant_note(&project, variant)?,
         rules_note(&kicad, board),
     ];
     Ok(file.after(&notes.concat()).about([saved]))
+}
+
+/// The files have the revision of the board, and who counts it up does so in the
+/// schematic. A panel has the title block of its boards.
+fn revision_note(project: &Project, board: &Path) -> String {
+    let title = |path: &Path| {
+        let text = fs::read_to_string(path).ok()?;
+        Some(title_of(path, &text).unwrap_or_default())
+    };
+    let pairs: Vec<(PathBuf, PathBuf)> = match panel::origin(board) {
+        Some(origin) => {
+            let boards = origin.boards.into_iter().map(|own| own.board);
+            let pairs = boards.map(|own| (own.clone(), own.with_extension("kicad_sch")));
+            pairs.collect()
+        }
+        None => {
+            let schematic = project.schematic.iter();
+            schematic.map(|own| (board.into(), own.clone())).collect()
+        }
+    };
+    let notes = pairs.iter().filter_map(|(board, schematic)| {
+        let (own, wanted) = (title(board)?, title(schematic)?);
+        let (from, to) = (&own.stamp.revision, own.filled_from(&wanted).stamp.revision);
+        (*from != to).then(|| {
+            format!(
+                "{} has the revision '{from}' and its schematic '{to}'. The files for the factory say what the board says. `pcbcraft kicad update-pcb --title --apply` takes over the title block of the schematic\n",
+                board.display()
+            )
+        })
+    });
+    notes.collect()
 }
 
 /// The last moment to hear that DRC was silent about what cannot be made.
@@ -727,7 +760,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        cpl, loose_note, picture_name, requested_face, settings_folder, two_d, LooseRules, Smallest,
+        cpl, loose_note, picture_name, requested_face, resolve_in, revision_note, settings_folder,
+        two_d, LooseRules, Smallest,
     };
     use crate::commands::args::{CplArgs, TwoDArgs};
     use crate::commands::output::{Frontend, Product, ScratchDir};
@@ -736,6 +770,32 @@ mod tests {
     use pcbcraft_kicad::KiCad;
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+
+    #[test]
+    fn a_revision_that_only_the_schematic_has_is_named() {
+        let dir = ScratchDir::new("revision");
+        let board = dir.join("own.kicad_pcb");
+        let note = |on_board: &str, on_sheet: &str| {
+            let block = |own: &str| match own {
+                "" => String::new(),
+                own => format!("(title_block (rev \"{own}\"))"),
+            };
+            let board_text = format!("(kicad_pcb (version 1) {})", block(on_board));
+            std::fs::write(&board, board_text).unwrap();
+            let sheet = format!("(kicad_sch (version 1) {})", block(on_sheet));
+            std::fs::write(board.with_extension("kicad_sch"), sheet).unwrap();
+            let project = resolve_in(&dir, Some(&board), None, None).unwrap();
+            revision_note(&project, &board)
+        };
+        assert!(note("4", "5").contains("revision '4' and its schematic '5'"));
+        assert!(note("", "5").contains("revision '' and its schematic '5'"));
+        for (on_board, on_sheet) in [("5", "5"), ("5", ""), ("", "")] {
+            assert_eq!(note(on_board, on_sheet), "", "{on_board} {on_sheet}");
+        }
+        std::fs::remove_file(board.with_extension("kicad_sch")).unwrap();
+        let project = resolve_in(&dir, Some(&board), None, None).unwrap();
+        assert_eq!(revision_note(&project, &board), "");
+    }
 
     #[test]
     fn a_side_that_is_given_wins_and_names_the_picture() {

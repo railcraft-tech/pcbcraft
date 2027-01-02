@@ -61,7 +61,7 @@ Without `-` the standard input is not read, because a program that calls pcbcraf
 
 `pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic, [spare parts](#spare-parts) included, and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
 
-`pcbcraft components show C12345` prints one stored card as JSON. The MCP tools are `components_sync` and `components_show`.
+`pcbcraft components show C12345` prints one stored card as JSON, with the moment when it was fetched: `"fetchedAt": "2026-12-24T10:11:12Z"`. What the part can do does not change, but its stock and its price are of that day. `pcbcraft parts search C12345` asks for those of now, and `--refresh` renews the cards. The MCP tools are `components_sync` and `components_show`.
 
 ## Spare parts
 
@@ -86,7 +86,7 @@ A spare part has to fit the same pads with the same pins, and to be at least as 
 
 `--models-only` writes the STEP files and no footprints, for a project that has its footprints and lost the models, or whose footprints you have changed. The files get the names that the footprints from EasyEDA look for. A number without a model is then `failed`.
 
-The footprint has the pads, the silkscreen, the body outline on `F.Fab`, and a courtyard 0.25 mm around the pads and the body. The 3D model is placed by the outline EasyEDA draws for it. Downloading a number again replaces its footprint and its model.
+The footprint has the pads, the silkscreen, the body outline on `F.Fab`, and a courtyard 0.25 mm around the pads and the body. The 3D model is placed by its own file, which KiCad reads: in the middle of the anchor of EasyEDA, with its lowest point at the height that EasyEDA gives. A part with holes keeps the height of EasyEDA's own drawing, because its pins can be longer in one of them. Without KiCad, that drawing places every model, and a note says so. **Sometimes the two are not the same drawing.** Then a note asks you to look at pin 1 in the 3D viewer, because the file can be turned in another way. Downloading a number again replaces its footprint and its model.
 
 Footprints saved by pcbcraft before 2026-12-22 are mirrored, so most parts with more than two pads have their pins in the wrong order. Download them again, and check every board that uses one.
 

@@ -8,10 +8,13 @@ mod cuts;
 mod engine;
 mod field;
 mod find;
+mod hints;
 mod improve;
 mod lay;
 mod pieces;
 mod plan;
+mod reach;
+mod reasons;
 mod returns;
 mod router;
 mod site;
@@ -32,31 +35,25 @@ use serde_json::{json, Value};
 
 pub use self::cuts::Cuts;
 pub use self::improve::ImproveOptions;
+pub(super) use self::reach::Ways;
 pub use self::wishes::{Avoid, Costs, Pitch};
 
 use self::copper::{Copper, Scene, Tools};
 use self::engine::{Engine, Left, Wanted, BYTES};
 use self::field::{grids, Kit};
-use self::lay::Broken;
 use self::pieces::{Movable, Stay};
 use self::plan::Crowded;
-use self::router::Router;
-use self::site::Site;
+use self::reasons::but_for_why;
 use self::spacing::Spacing;
 use self::wishes::Bundles;
-use super::check::violations_json;
 use super::custom::{forbidden, name_unread};
-use super::draft::{pads_of, point_json, Draft};
+use super::draft::{pads_of, Draft};
 use super::pours::{Group, Pads};
 
 /// An inner layer that is covered this much by a pour is a plane.
 const PLANE: f64 = 0.5;
 /// The share of the time that is for the finer of two grids.
 const FINE: f64 = 0.35;
-/// The share that is kept to say what is in the way of one net.
-const WHY: f64 = 0.1;
-/// Pads that a group in an answer names.
-const NAMED: usize = 12;
 
 /// What to route with. What is left out comes from the net class.
 #[derive(Debug, Clone, Default)]
@@ -109,14 +106,6 @@ struct Job {
     bytes: usize,
 }
 
-/// Why a net is still open: the cheapest way through copper of others.
-struct Reason {
-    /// The rules that it would break.
-    broken: Broken,
-    /// Its corners, or more points of it.
-    way: Vec<Point>,
-}
-
 impl Draft {
     /// Connect what is not connected of a net, piece by piece. Each piece is
     /// legal and stays, also when another one finds no way. `left` says which
@@ -140,9 +129,8 @@ impl Draft {
         };
         let before = (self.clone(), pieces(self));
         let first = self.next;
-        let but_for_why = || ((left() - WHY) / (1.0 - WHY)).max(0.0);
-        let (in_time, _) =
-            self.connect_all(vec![wanted.clone()], options, (&but_for_why, BYTES))?;
+        let with = (&but_for_why(left) as Left, BYTES);
+        let (in_time, _) = self.connect_all(vec![wanted.clone()], options, with)?;
         let returns = self.finish_returns(&[net.to_string()], options, first)?;
         let now = pieces(self);
         let mut answer = self.finished(before.0, first, now > 1);
@@ -153,6 +141,9 @@ impl Draft {
         answer["net"] = json!(net);
         self.name_rules(&mut answer, net);
         answer["ok"] = json!(now < 2);
+        if now > 1 {
+            self.add_hints(&mut answer, &[net], options);
+        }
         answer["connected"] = json!(before.1.saturating_sub(now));
         answer["missing"] = json!(missing.0);
         answer["outOfTime"] = json!(!in_time);
@@ -189,7 +180,8 @@ impl Draft {
         let wanted: Vec<Wanted> = wanted
             .map(|net| Wanted::all_of(net, &self.groups(net)))
             .collect();
-        let (in_time, crowded) = self.connect_all(wanted.clone(), options, (left, BYTES))?;
+        let with = (&but_for_why(left) as Left, BYTES);
+        let (in_time, crowded) = self.connect_all(wanted.clone(), options, with)?;
         let named: Vec<String> = nets.iter().cloned().collect();
         let returns = self.finish_returns(&named, options, first)?;
         let now = pieces(self);
@@ -201,7 +193,7 @@ impl Draft {
             // What is in the way takes time to find. An attempt needs one.
             let mut needed = refused.is_none() && self.in_attempt();
             let (own_missing, broken) = self.still_open(own, options, &mut || {
-                std::mem::take(&mut needed) || (in_time && left() > 0.0)
+                std::mem::take(&mut needed) || left() > 0.0
             })?;
             refused = refused.or(broken);
             let mut entry = json!({
@@ -218,6 +210,8 @@ impl Draft {
             answer["crowded"] = crowded.iter().map(Crowded::json).collect();
         }
         answer["connected"] = done.map(String::as_str).collect();
+        let still: Vec<&String> = nets.iter().filter(|net| open(net)).collect();
+        self.add_hints(&mut answer, &still, options);
         answer["open"] = json!(missing);
         answer["outOfTime"] = json!(!in_time);
         if let Some(returns) = returns {
@@ -240,7 +234,7 @@ impl Draft {
     }
 
     /// The nets that are in several pieces now.
-    fn open_nets(&self) -> BTreeSet<String> {
+    pub(super) fn open_nets(&self) -> BTreeSet<String> {
         let nets = self.board().shapes.iter();
         let nets: BTreeSet<&String> = nets.filter_map(|shape| shape.net.as_ref()).collect();
         let open = nets.into_iter().filter(|net| self.groups(net).len() > 1);
@@ -407,13 +401,6 @@ impl Draft {
         self.since(&before.items, first).json()
     }
 
-    fn refuse_first(&mut self, reason: Option<Reason>) {
-        let first = reason.and_then(|own| own.broken.into_iter().next());
-        if let Some((piece, measures)) = first.filter(|_| self.in_attempt()) {
-            self.refuse(&piece, &measures);
-        }
-    }
-
     /// The layers for tracks: those that are named, or all but the planes.
     fn track_layers(&self, named: &[String]) -> Result<Vec<String>, GeometryError> {
         let all = &self.base.copper_layers;
@@ -480,91 +467,12 @@ impl Draft {
         }
         Ok(())
     }
-
-    /// What is still to be connected of a net, and why it is not: the rules
-    /// that the cheapest way through copper of others would break. That goes
-    /// rather through tracks and vias than through what cannot be moved. `why`
-    /// is asked before each of these ways, until it says no.
-    fn still_open(
-        &self,
-        own: &Wanted,
-        options: &RouteOptions,
-        why: &mut dyn FnMut() -> bool,
-    ) -> Result<(Vec<Value>, Option<Reason>), GeometryError> {
-        let groups = self.groups(&own.net);
-        let Some(mut groups) = own.open(self, groups) else {
-            return Ok((Vec::new(), None));
-        };
-        let ends = own.has_ends();
-        if !ends {
-            groups.sort_by_key(|group| std::cmp::Reverse(group.pads.len()));
-        }
-        let named = |group: &Group| -> Vec<String> {
-            let pads = group.pads.iter().take(NAMED);
-            pads.map(ToString::to_string).collect()
-        };
-        let starts = if ends { 0..1 } else { 1..groups.len() };
-        let mut answers: Vec<Value> = starts
-            .clone()
-            .map(|index| json!({"pads": named(&groups[index])}))
-            .collect();
-        let mut job = self.job(
-            vec![own.clone()],
-            &RouteOptions {
-                push: false,
-                ..options.clone()
-            },
-        )?;
-        let stay = Stay::of(options.keep.iter().cloned().collect(), None);
-        job.movable = Movable::all_but(stay, self);
-        let grid = grids(self.board(), &job.kit.pens).into_iter().next();
-        let Some(grid) = grid else {
-            return Ok((answers, None));
-        };
-        let mut router = None;
-        let mut first = None;
-        for (index, answer) in starts.zip(&mut answers) {
-            if !why() {
-                break;
-            }
-            let router =
-                router.get_or_insert_with(|| Router::new(Site::new(self.copper(&job, grid))));
-            let mut groups = groups.clone();
-            groups.swap(0, index);
-            let Some((way, broken)) = router.in_the_way(&own.net, &groups) else {
-                continue;
-            };
-            let measures = router.worst(&broken);
-            let movable = |other: Option<usize>| {
-                other.is_some_and(|index| router.site.copper.piece_of(index).is_some())
-            };
-            // Without anything in the way nothing is there to be moved.
-            let movable =
-                !measures.is_empty() && measures.iter().all(|measure| movable(measure.other));
-            answer["movable"] = json!(movable);
-            let owners = self.owners(None);
-            let violations = violations_json(self.board(), measures, owners);
-            answer["violations"] = json!(violations);
-            let scene = &router.site.copper.scene;
-            let points = way.steps.iter().map(|(_, cell)| scene.grid().point(*cell));
-            let points: Vec<Point> = points.collect();
-            let ends = [way.steps.first(), way.steps.last()].into_iter().flatten();
-            let ends = ends.map(|(layer, cell)| {
-                let layer = scene.layers().nth(*layer).map(|layer| layer.1);
-                json!({"at": point_json(scene.grid().point(*cell)), "layer": layer})
-            });
-            answer["ends"] = ends.collect();
-            first.get_or_insert(Reason {
-                broken,
-                way: points,
-            });
-        }
-        Ok((answers, first))
-    }
 }
 
 #[cfg(test)]
 mod improve_tests;
+#[cfg(test)]
+mod reason_tests;
 #[cfg(test)]
 mod return_tests;
 #[cfg(test)]

@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use super::{Channel, Circuit, Drive, Element, Fallible, Mosfet};
+use super::{Beyond, Breakdown, Channel, Circuit, Drive, Element, Fallible, Mosfet};
 
 /// The voltage of heat at 27 °C, the temperature that ngspice assumes.
 const THERMAL_VOLTAGE: f64 = 0.025_865;
@@ -42,6 +42,8 @@ pub enum Analysis {
     },
     /// The part with this index is a source of 1 V or 1 A.
     Gain { source: usize, sweep: Sweep },
+    /// The voltages from which a sweep begins.
+    Rest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +74,9 @@ impl Netlist {
         let is_transient = matches!(analysis, Analysis::Transient { .. });
         let starts = is_transient && circuit.has_start();
         circuit.check(!starts)?;
+        if matches!(analysis, Analysis::Impedance { .. } | Analysis::Gain { .. }) {
+            circuit.check_bias()?;
+        }
         let mut words = Vec::new();
         for (index, net) in circuit.nets().into_iter().enumerate() {
             if net != circuit.ground {
@@ -107,6 +112,7 @@ impl Netlist {
                 write_sweep(&mut text, sweep);
             }
             Analysis::Gain { sweep, .. } => write_sweep(&mut text, sweep),
+            Analysis::Rest => line(&mut text, format_args!(".op")),
         }
         line(&mut text, format_args!("{OPTIONS}\n.end"));
         for (index, part) in circuit.parts().iter().enumerate() {
@@ -143,7 +149,7 @@ impl Netlist {
             let number = &word[kind.len()..];
             let is_ours = [
                 "r", "c", "l", "d", "b", "i", "vs", "vi", "rs", "ls", "cj", "m", "x", "y", "mq",
-                "mm", "dm", "cs", "cd",
+                "mm", "dm", "cs", "cd", "f", "w",
             ];
             is_ours
                 .contains(&kind)
@@ -241,11 +247,15 @@ fn write_part(
         }
         Element::Capacitor {
             farads,
+            curve,
             esr,
             esl,
             start,
         } => {
             let mut at = m;
+            // Several voltages that depend on a charge, each behind next to nothing, are
+            // more than ngspice solves. Without the resistor it does.
+            let esr = esr.filter(|ohms| *ohms > 0.0 || curve.is_none());
             if let Some(ohms) = esr {
                 line(
                     text,
@@ -257,10 +267,19 @@ fn write_part(
                 line(text, format_args!("ls{k} {at} y{k} {henries:e}"));
                 at = format!("y{k}");
             }
-            line(
-                text,
-                format_args!("c{k} {at} {b} {farads:e}{}", begin(start)),
-            );
+            let Some(curve) = curve else {
+                let begin = begin(start);
+                return line(text, format_args!("c{k} {at} {b} {farads:e}{begin}"));
+            };
+            // A capacitance that depends on the voltage would not keep the charge:
+            // what goes in would not come out. So a usual capacitor counts what flows,
+            // and here is the voltage at that charge. The other way around, with the
+            // charge at each voltage, ngspice gives up on a pulse.
+            let volts = curve.volts_at(&format!("v(w{k})"));
+            let begin = begin(&start.map(|volts| curve.charge(volts)));
+            line(text, format_args!("b{k} {at} {b} V = {volts}"));
+            line(text, format_args!("c{k} w{k} 0 {farads:e}{begin}"));
+            line(text, format_args!("f{k} 0 w{k} vi{k} 1"));
         }
         Element::Inductor {
             henries,
@@ -280,19 +299,18 @@ fn write_part(
                 write_junction(text, k, [&m, &b], volts, amperes);
             }
             if let Some(own) = diode.breakdown {
-                let volts = own.volts;
-                let ohms = own.ohms.unwrap_or(CLAMP_OHMS).max(LEAST_OHMS);
+                let across = format!("v({b},{m})");
                 let otherwise = match diode.forward {
                     Some(_) => "0".to_string(),
-                    None => format!(
-                        "(v({b},{m}) < -{volts:e} ? (v({b},{m}) + {volts:e}) / {ohms:e} : 0)"
-                    ),
+                    None => {
+                        let (below, current) = broken_down(&own, &across, ["<", "-", "+"]);
+                        format!("({below} ? {current} : 0)")
+                    }
                 };
+                let (above, current) = broken_down(&own, &across, [">", "", "-"]);
                 line(
                     text,
-                    format_args!(
-                        "b{k} {b} {m} I = v({b},{m}) > {volts:e} ? (v({b},{m}) - {volts:e}) / {ohms:e} : {otherwise}"
-                    ),
+                    format_args!("b{k} {b} {m} I = {above} ? {current} : {otherwise}"),
                 );
             }
             if let Some(farads) = diode.capacitance {
@@ -316,6 +334,30 @@ fn write_part(
             );
         }
     }
+}
+
+/// When a clamp conducts, and the current in it then. `way` has the sign of the
+/// comparison, that of the voltage, and the opposite one.
+fn broken_down(own: &Breakdown, across: &str, way: [&str; 3]) -> (String, String) {
+    let [beyond, sign, against] = way;
+    let volts = own.volts;
+    let ohms = own.ohms.unwrap_or(CLAMP_OHMS).max(LEAST_OHMS);
+    let conducts = format!("{across} {beyond} {sign}{volts:e}");
+    let current = format!("({across} {against} {volts:e}) / {ohms:e}");
+    let further = match own.beyond {
+        Beyond::Straight => None,
+        Beyond::Flat => Some(ohms.min(CLAMP_OHMS / 10.0)),
+        Beyond::Steep => Some(2.0 * ohms),
+    };
+    let Some((further, amperes)) = further.zip(own.known_to) else {
+        return (conducts, current);
+    };
+    let corner = volts + amperes * ohms;
+    let plus = if sign.is_empty() { "+" } else { "-" };
+    let current = format!(
+        "({across} {beyond} {sign}{corner:e} ? ({across} {against} {corner:e}) / {further:e} {plus} {amperes:e} : {current})"
+    );
+    (conducts, current)
 }
 
 /// A winding of so many henries and ohms.
@@ -439,7 +481,7 @@ fn driven(drive: &Drive, source: Source) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{capacitor, circuit, mosfet, part, resistor};
-    use super::super::{Breakdown, Diode, GateCharge, Part};
+    use super::super::{Diode, GateCharge, Part};
     use super::*;
 
     const TRANSIENT: Analysis = Analysis::Transient {
@@ -475,6 +517,7 @@ mod tests {
     fn losses_are_in_series() {
         let cap = Element::Capacitor {
             farads: 8e-6,
+            curve: None,
             esr: Some(5e-3),
             esl: Some(1e-9),
             start: Some(12.0),
@@ -555,6 +598,7 @@ mod tests {
                 volts: 26.0,
                 ohms: Some(0.5),
                 known_to: None,
+                beyond: Beyond::Straight,
             }),
             capacitance: Some(1e-9),
         };
@@ -575,6 +619,19 @@ mod tests {
         let text = written(&diode);
         let wanted = "/ 5e-1 : (v(n2,m1) < -2.6e1 ? (v(n2,m1) + 2.6e1) / 5e-1 : 0)\n";
         assert!(text.contains(wanted) && !text.contains("dm1"), "{text}");
+        // Beyond 4 A, which are 28 V, it goes on in another way.
+        diode.breakdown.as_mut().unwrap().known_to = Some(4.0);
+        assert_eq!(written(&diode), text);
+        let leak = part("R1", ["A", "GND"], resistor(1e6));
+        let own = circuit(vec![clamp(&diode), leak])
+            .with_clamps(&[("D1".into(), Beyond::Steep), ("R1".into(), Beyond::Flat)]);
+        let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
+        for wanted in [
+            "b1 n2 m1 I = v(n2,m1) > 2.6e1 ? (v(n2,m1) > 2.8e1 ? (v(n2,m1) - 2.8e1) / 1e0 + 4e0 : (v(n2,m1) - 2.6e1) / 5e-1)",
+            " : (v(n2,m1) < -2.6e1 ? (v(n2,m1) < -2.8e1 ? (v(n2,m1) + 2.8e1) / 1e0 - 4e0 : (v(n2,m1) + 2.6e1) / 5e-1) : 0)\n",
+        ] {
+            assert!(text.contains(wanted), "{text}");
+        }
         // At rest nothing goes through it.
         let error = circuit(vec![clamp(&diode)]).check(true).unwrap_err();
         assert!(error.to_string().contains("no direct current"), "{error}");

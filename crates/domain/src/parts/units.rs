@@ -26,20 +26,6 @@ pub enum UnitError {
     Unknown(String),
 }
 
-pub fn schematic_ohms(raw: &str) -> Option<f64> {
-    if let Ok(quantity) = parse_quantity(raw) {
-        return (quantity.dimension == Dimension::Ohm).then_some(quantity.si);
-    }
-    let text = raw.trim();
-    if text.is_empty()
-        || text.chars().filter(|c| *c == '.').count() > 1
-        || !text.chars().all(|c| c.is_ascii_digit() || c == '.')
-    {
-        return None;
-    }
-    text.parse().ok()
-}
-
 pub fn parse_quantity(raw: &str) -> Result<Quantity, UnitError> {
     let trimmed = raw.trim().trim_start_matches(['±', '+']);
     let compact: String = trimmed
@@ -219,9 +205,6 @@ mod tests {
         assert!((parse_quantity("1/16W").unwrap().si - 0.0625).abs() < 1e-9);
         assert!((parse_quantity("16V").unwrap().si - 16.0).abs() < 1e-9);
         assert_eq!(parse_quantity("16V").unwrap().dimension, Dimension::Volt);
-        assert_eq!(schematic_ohms("22"), Some(22.0));
-        assert_eq!(schematic_ohms("10k"), Some(10_000.0));
-        assert_eq!(schematic_ohms("100nF"), None);
     }
 
     #[test]
@@ -257,9 +240,6 @@ mod tests {
             );
             assert_eq!(quantity.raw, text.trim(), "{text}");
         }
-        assert_eq!(schematic_ohms("4k7"), Some(4_700.0));
-        assert_eq!(schematic_ohms("0R05"), Some(0.05));
-        assert_eq!(schematic_ohms("1n5"), None);
     }
 
     #[test]

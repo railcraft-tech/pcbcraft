@@ -34,16 +34,17 @@ mod text_files;
 mod waiting_changes;
 
 pub use board::BoardSource;
+pub(crate) use board_editor::point_in_nanometres;
 pub use board_editor::{
     BoardEditor, Copper, DocumentKind, Edit, Form, FoundKicad, Motion, OpenBoard, OpenDocument,
     Original, Part,
 };
 pub use board_updater::{BoardUpdater, Definition, FoundFootprint, UpdatedBoard};
 pub use circuit_simulator::CircuitSimulator;
-pub use component_store::{ComponentStore, Usage};
+pub use component_store::{ComponentStore, StoredCard, Usage};
 pub use draft_checker::{DraftChecker, DraftFindings};
 pub use drawing_renderer::DrawingRenderer;
-pub use easyeda::{CadDocument, EasyedaCad, FootprintStore, SavedFootprint};
+pub use easyeda::{CadDocument, EasyedaCad, FootprintStore};
 pub use fabrication::Fabrication;
 pub use field_solver::{FieldSolver, RawCase, RawFile, RawFiles, RawProgram, WaveRun, WaveSolver};
 pub use finding::{Finding, Held, Limit, Repair};
@@ -52,7 +53,7 @@ pub use footprint_library::{FootprintLibrary, InLibrary};
 pub use logic_simulator::{LogicJob, LogicLog, LogicSimulator, RunStopped};
 pub use net_classes::NetClassStore;
 pub use net_graph::NetGraphSource;
-pub use panel_files::{MadePanel, Origin, PanelFiles, PanelSource};
+pub use panel_files::{MadePanel, Origin, PanelFiles, PanelSource, WrittenPanel};
 pub use part_cards::PartCards;
 pub use placement_files::{PlacementFiles, PlacementSource};
 pub use program::{NoResult, ProgramMissing};

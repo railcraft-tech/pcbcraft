@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::chart::labelled;
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
@@ -14,13 +14,14 @@ use crate::field::{inductance, InductanceArgs, Plate};
 use crate::ports::BoardSource;
 
 /// What several test types have in common in their `spec`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct CircuitSpec {
     pub project: String,
     ground: Option<String>,
-    /// Parts of the schematic, with what they are in use.
+    /// Parts of the schematic, with what they are in use. Unlike another `value`,
+    /// `keeps` still sees a change of the schematic.
     #[serde(default)]
-    schematic: BTreeMap<String, Taken>,
+    schematic: Known,
     /// What the rest of the world does to them.
     #[serde(default)]
     parts: BTreeMap<String, Added>,
@@ -29,16 +30,7 @@ pub(crate) struct CircuitSpec {
     measured: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct Taken {
-    /// The share of its value that it has in use. Unlike another `value` it still
-    /// sees a change of the schematic.
-    keeps: Option<f64>,
-    #[serde(flatten)]
-    changes: Map<String, Value>,
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Added {
     kind: String,
     nets: Value,
@@ -48,6 +40,16 @@ struct Added {
     #[serde(flatten)]
     args: Map<String, Value>,
 }
+
+/// The circuit with one end of each range that somebody gave for a value.
+pub(crate) struct Corner {
+    /// Such as `leads 2nH, way 0.5nH`. Empty when there is no range.
+    pub name: String,
+    pub circuit: Circuit,
+}
+
+/// Each more of them makes twice as many calculations.
+const MOST_RANGES: usize = 5;
 
 /// What the limits of a test name, each with its place in the file.
 #[derive(Debug, Default)]
@@ -63,6 +65,13 @@ const UNKNOWN_HENRIES: f64 = 1e-9;
 /// The properties of a `spec` with a circuit, together with those of its own.
 pub(crate) fn with_circuit(own: Value) -> Value {
     let kinds = PartKind::ALL.map(PartKind::name);
+    let share = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 1 });
+    let amount = json!({ "type": ["string", "number"] });
+    // One value, or the two ends of what it may be.
+    let value = json!({
+        "type": ["string", "number", "array"],
+        "items": amount, "minItems": 2, "maxItems": 2
+    });
     let mut all = json!({
         "project": { "type": "string", "minLength": 1 },
         "ground": { "type": "string", "minLength": 1 },
@@ -70,7 +79,17 @@ pub(crate) fn with_circuit(own: Value) -> Value {
             "type": "object",
             "additionalProperties": {
                 "type": "object",
-                "properties": { "keeps": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 } },
+                "properties": {
+                    "value": value,
+                    // One share, or one for each of several voltages.
+                    "keeps": {
+                        "type": ["number", "object"],
+                        "exclusiveMinimum": 0,
+                        "maximum": 1,
+                        "minProperties": 2,
+                        "additionalProperties": share
+                    }
+                },
                 // A value of its own has nothing to keep.
                 "not": { "required": ["keeps", "value"] }
             }
@@ -80,7 +99,7 @@ pub(crate) fn with_circuit(own: Value) -> Value {
             "additionalProperties": {
                 "type": "object",
                 "required": ["kind", "nets"],
-                "properties": { "kind": { "enum": kinds } },
+                "properties": { "kind": { "enum": kinds }, "value": value },
                 "dependentSchemas": {
                     "layout": {
                         "properties": {
@@ -143,17 +162,56 @@ impl CircuitSpec {
         self.measured.iter().cloned().chain(gaps).collect()
     }
 
-    pub fn circuit(&self, graph: &NetGraph) -> Result<Circuit> {
-        let taken = self.schematic.iter();
-        let known = taken.map(|(name, own)| (name.clone(), own.changes.clone()));
-        let known: Known = known.collect();
-        let mut circuit = Circuit::from_graph(graph, &known, self.ground.as_deref())?;
-        for (name, own) in &self.schematic {
-            // One that is not fitted is not there to be changed.
-            if let Some(share) = own.keeps.filter(|_| circuit.has(name)) {
-                circuit.keep(name, share).with_context(|| name.clone())?;
+    /// The circuit in every case that the ranges of its values leave open.
+    pub fn corners(&self, graph: &NetGraph) -> Result<Vec<Corner>> {
+        let ranges = self.ranges();
+        let count = ranges.len();
+        ensure!(
+            count <= MOST_RANGES,
+            "{count} parts have a range as their value, and at most {MOST_RANGES} can: {}",
+            ranges.keys().cloned().collect::<Vec<_>>().join(", ")
+        );
+        let corners = (0..1_usize << count).map(|corner| {
+            let mut own = self.clone();
+            let mut told = Vec::new();
+            for (index, (name, ends)) in ranges.iter().enumerate() {
+                let end = &ends[corner >> index & 1];
+                own.set_value(name, end.clone());
+                let end = end.as_str().map_or(end.to_string(), str::to_string);
+                told.push(format!("{name} {end}"));
             }
+            let circuit = own.taken(graph)?;
+            let name = told.join(", ");
+            Ok(Corner { name, circuit })
+        });
+        corners.collect()
+    }
+
+    /// The values that are ranges, by the names of their parts.
+    fn ranges(&self) -> BTreeMap<String, [Value; 2]> {
+        let added = self.parts.iter().map(|(name, part)| (name, &part.args));
+        let own = added.chain(&self.schematic).filter_map(|(name, args)| {
+            let ends = args.get("value")?.as_array()?.clone();
+            Some((name.clone(), <[Value; 2]>::try_from(ends).ok()?))
+        });
+        own.collect()
+    }
+
+    fn set_value(&mut self, name: &str, value: Value) {
+        let added = self.parts.get_mut(name).map(|part| &mut part.args);
+        if let Some(args) = added.or_else(|| self.schematic.get_mut(name)) {
+            args.insert("value".into(), value);
         }
+    }
+
+    /// In the first of those cases, for what is the same in all of them.
+    pub fn circuit(&self, graph: &NetGraph) -> Result<Circuit> {
+        let mut corners = self.corners(graph)?;
+        Ok(corners.swap_remove(0).circuit)
+    }
+
+    fn taken(&self, graph: &NetGraph) -> Result<Circuit> {
+        let mut circuit = Circuit::from_graph(graph, &self.schematic, self.ground.as_deref())?;
         for (name, part) in &self.parts {
             let mut kinds = PartKind::ALL.into_iter();
             let kind = kinds.find(|kind| kind.name() == part.kind);
@@ -198,7 +256,7 @@ impl CircuitSpec {
 
     #[cfg(test)]
     pub fn take(&mut self, reference: &str) {
-        self.schematic.insert(reference.into(), Taken::default());
+        self.schematic.insert(reference.into(), Map::new());
     }
 }
 
@@ -221,6 +279,47 @@ mod tests {
         fn tracks(&self, _: &Path) -> Result<Arc<TrackLayout>> {
             anyhow::bail!("nobody asks for the tracks")
         }
+    }
+
+    fn spec(parts: Value) -> CircuitSpec {
+        let spec = json!({ "project": "board.kicad_pro", "parts": parts });
+        serde_json::from_value(spec).unwrap()
+    }
+
+    #[test]
+    fn a_circuit_has_a_corner_for_each_end_of_its_ranges() {
+        let part =
+            |value: Value| json!({ "kind": "resistor", "nets": ["A", "GND"], "value": value });
+        let corners = |own: &CircuitSpec| own.corners(&NetGraph::default());
+        let own = spec(json!({
+            "a": part(json!(["1Ω", "3Ω"])), "b": part(json!([2, 4])), "c": part(json!("5Ω"))
+        }));
+        let found = corners(&own).unwrap();
+        let names: Vec<&str> = found.iter().map(|own| &*own.name).collect();
+        assert_eq!(names, ["a 1Ω, b 2", "a 3Ω, b 2", "a 1Ω, b 4", "a 3Ω, b 4"]);
+        let parts = found[3].circuit.parts();
+        let values: Vec<&Value> = parts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|own| &own["value"])
+            .collect();
+        assert_eq!(values, [&json!("3Ω"), &json!(4), &json!("5Ω")]);
+        let own = spec(json!({ "c": part(json!("5Ω")) }));
+        assert_eq!(corners(&own).unwrap()[0].name, "");
+        let many = (0..6).map(|index| (format!("r{index}"), part(json!([1, 2]))));
+        let error = corners(&spec(many.collect())).err().unwrap();
+        assert!(
+            error.to_string().contains("6 parts have a range"),
+            "{error}"
+        );
+        let error = corners(&spec(json!({ "a": part(json!([1, 2, 3])) })))
+            .err()
+            .unwrap();
+        assert!(
+            format!("{error:#}").contains("a value is a number"),
+            "{error:#}"
+        );
     }
 
     #[test]

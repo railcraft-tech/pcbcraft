@@ -137,7 +137,7 @@ impl<'a> Files<'a> {
             let text = content
                 .as_deref()
                 .and_then(|own| std::str::from_utf8(own).ok());
-            state.title = text.and_then(|text| title_of(path, text));
+            state.title = text.and_then(|text| title_of(path, text)).map(Into::into);
             self.own.push((path.to_path_buf(), state));
         }
         content
@@ -217,8 +217,8 @@ fn programs() -> Vec<ProgramState> {
     let mut all = vec![
         ProgramState {
             name: "pcbcraft".into(),
-            version: Some(env!("CARGO_PKG_VERSION").into()),
-            // The version alone does not tell one build from the next.
+            version: Some(crate::VERSION.into()),
+            // A build with changes that are not committed has no number of its own.
             sha256: own.ok().map(|own| sha256_hex(&own)),
             missing: None,
         },

@@ -110,6 +110,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::StoredCard;
     use pcbcraft_domain::parts::{ElecParam, PartRecord, Supplier};
     use std::cell::RefCell;
 
@@ -130,14 +131,8 @@ mod tests {
                 .find(|record| record.supplier == supplier && record.part_id == part_id)
                 .cloned())
         }
-        fn find(&self, part_id: &str) -> Result<Vec<PartRecord>> {
-            Ok(self
-                .saved
-                .borrow()
-                .iter()
-                .filter(|record| record.part_id == part_id)
-                .cloned()
-                .collect())
+        fn find(&self, _: &str) -> Result<Vec<StoredCard>> {
+            unreachable!()
         }
         fn replace(&self, _: &[Usage], fetched: &[PartRecord], _: bool) -> Result<()> {
             self.saved.borrow_mut().extend(fetched.iter().cloned());

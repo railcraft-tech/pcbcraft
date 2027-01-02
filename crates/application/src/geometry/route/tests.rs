@@ -79,6 +79,20 @@ impl Table {
         self
     }
 
+    /// A via through all layers, with its diameter and its drill.
+    pub(super) fn via(mut self, net: &str, place: (f64, f64), sizes: (f64, f64)) -> Self {
+        let center = at(place.0, place.1);
+        let circle = |size: f64| Outline::Circle {
+            center,
+            radius: size / 2.0,
+        };
+        let layers = self.0.copper_layers.iter();
+        let copper = layers.map(|layer| shape(Source::Via, layer, Some(net), circle(sizes.0)));
+        let hole = shape(Source::Hole, "*.Cu", Some(net), circle(sizes.1));
+        self.copper(copper.chain([hole]).collect(), [center; 2]);
+        self
+    }
+
     fn copper(&mut self, shapes: Vec<Shape>, ends: [Point; 2]) {
         let first = self.0.shapes.len();
         self.0.copper.push(CopperItem {

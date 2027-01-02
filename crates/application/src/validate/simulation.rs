@@ -9,11 +9,12 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{clamp_notes, expect_schema, named, Expected};
+use super::cases::{self, judge, Judged};
+use super::over_time::{datasheet_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
-use crate::circuit::{TransientArgs, TEST_LIMIT};
+use crate::circuit::{Circuit, TransientArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
 
 pub struct Simulation;
@@ -84,32 +85,28 @@ impl ValidatorInterface for Simulation {
 
 impl Spec {
     fn lines(&self, graph: &NetGraph, simulator: &dyn CircuitSimulator) -> Result<Vec<Line>> {
-        let circuit = self.circuit.circuit(graph)?;
+        let corners = self.circuit.corners(graph)?;
         let args = TransientArgs::new(self.time.clone(), self.step.clone());
-        let runs = [(
-            String::new(),
-            circuit.transient(simulator, &args, TEST_LIMIT)?,
-        )];
-        let result = &runs[0].1;
+        let ask = |circuit: &Circuit| circuit.transient(simulator, &args, TEST_LIMIT);
+        let cases = cases::over_time(&corners, ask)?;
+        // Any of the lines may be skipped, so each says it.
+        let notes = self.circuit.notes(&corners[0].circuit);
         let judged = |name: &str, expected: &Expected| {
-            let line = expected.line(name, result)?;
-            let chart = expected.chart(&line.name, &runs, Scale::Linear)?;
-            anyhow::Ok(Line {
-                charts: chart.into_iter().collect(),
-                ..line
-            })
+            let own = cases.iter();
+            let own = own.map(|(case, result)| Ok((case, expected.bounds(name, result)?)));
+            let Judged { mut line, shown } = judge(own.collect::<Result<_>>()?);
+            let (case, result) = &cases[shown];
+            let run = (case.name().to_string(), result);
+            let chart = expected.chart(&line.name, &[run], Scale::Linear)?;
+            line.charts.extend(chart);
+            line.notes.extend(datasheet_notes(result));
+            line.notes.extend_from_slice(&notes);
+            anyhow::Ok(line)
         };
         let lines = self.expect.iter();
         let lines =
             lines.map(|(name, expected)| judged(name, expected).with_context(|| name.clone()));
-        let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
-        let mut notes = clamp_notes(result);
-        notes.extend(self.circuit.notes(&circuit));
-        // Any of the lines may be skipped, so each says it.
-        for line in &mut lines {
-            line.notes.extend_from_slice(&notes);
-        }
-        Ok(lines)
+        lines.collect()
     }
 
     fn unknown_names(&self, graph: &NetGraph) -> Vec<String> {
@@ -471,6 +468,9 @@ mod tests {
             (json!({ "keeps": 0.4 }), true),
             (json!({ "keeps": 40 }), false),
             (json!({ "keeps": 0.4, "value": "1uF" }), false),
+            (json!({ "keeps": { "0V": 1, "22V": 0.2 } }), true),
+            (json!({ "keeps": { "22V": 0.2 } }), false),
+            (json!({ "keeps": { "0V": 1, "22V": 20 } }), false),
         ] {
             let mut spec = Simulation.scaffold("board.kicad_pro");
             spec["schematic"]["C1"] = part.clone();

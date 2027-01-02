@@ -4,20 +4,28 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
+use pcbcraft_domain::circuit::{read_written, Unit};
 use pcbcraft_domain::geometry::{
-    boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
+    arc_axis, boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
-use pcbcraft_domain::parts::{parse_quantity, Dimension};
+use pcbcraft_domain::parts::PartRecord;
+use pcbcraft_domain::spectrum::shown_hertz;
 
-use super::classify;
 use super::nets::{
     has_volts, is_clock_name, is_ground, is_power, is_switch_node, pair_names, Link,
 };
+use super::{classify, NAMED};
 use crate::geometry::{board_area, plane_layers, PLANE_FILL};
+use crate::ports::{Finding, TestStatus};
 use crate::product::Product;
 use crate::validate::spatial::{PointGrid, Segments};
+use crate::validate::validator::some;
+
+/// The harmonics of a slower clock are weak from 30 MHz on, where what a board
+/// radiates is measured: the thirtieth and above.
+const SLOW_HERTZ: f64 = 1e6;
 
 /// A smaller capacitor does nothing between a supply and ground: 10 nF have
 /// 1.6 Ω at 10 MHz, and 22 pF have 720 Ω.
@@ -72,6 +80,8 @@ pub struct Design {
     pub pin_types: HashMap<String, String>,
     /// Name of a pin in its symbol, such as `VBUS`, by `U1.36`.
     pub pin_names: HashMap<String, String>,
+    /// The catalog card of a coil, by reference. No check asks for another one.
+    pub coil_cards: HashMap<String, PartRecord>,
     /// References of the parts that are marked "do not populate".
     pub unfitted: HashSet<String>,
     pub rules: Option<Arc<ClearanceRules>>,
@@ -87,6 +97,8 @@ pub(super) struct Part {
     /// Its symbol in the library, such as `Device:D_TVS`; empty when the
     /// schematic does not know the part.
     pub symbol: String,
+    /// Only of a coil, when there is one.
+    pub card: Option<PartRecord>,
     /// On the back of the board; `None` when the board does not say.
     pub back: Option<bool>,
     pub center: Point,
@@ -297,6 +309,39 @@ impl<'a> Model<'a> {
         self.hertz(net).is_some() || is_clock_name(net, words) && !self.is_switched(net)
     }
 
+    /// The frequency of a clock that is known to be too slow to leave the board
+    /// with much of its harmonics.
+    pub fn slow_hertz(&self, net: &str) -> Option<f64> {
+        self.hertz(net).filter(|own| *own < SLOW_HERTZ)
+    }
+
+    /// The net, and how slow it is when that is why it is judged mildly.
+    pub fn told_net(&self, net: &str) -> String {
+        match self.slow_hertz(net) {
+            Some(hertz) => format!("{net} ({})", shown_hertz(hertz)),
+            None => net.to_string(),
+        }
+    }
+
+    /// Which findings fail for a clock that is only called so, and where to say
+    /// how slow it is.
+    pub fn named_clocks(&self, findings: &[Finding]) -> Option<String> {
+        let failed = findings
+            .iter()
+            .filter(|own| own.status == Some(TestStatus::Failed));
+        let nets = failed.filter_map(|own| own.net.as_deref());
+        let nets: BTreeSet<&str> = nets.filter(|net| self.hertz(net).is_none()).collect();
+        if nets.is_empty() {
+            return None;
+        }
+        let nets: Vec<String> = nets.into_iter().map(str::to_string).collect();
+        Some(format!(
+            "taken for fast clocks by their names: {}. One below {} only warns when product.frequencies names it",
+            some(&nets, NAMED),
+            shown_hertz(SLOW_HERTZ)
+        ))
+    }
+
     /// The frequency that the product says for a net, or for the crystal at it.
     pub fn hertz(&self, net: &str) -> Option<f64> {
         self.roles.hertz.get(net).copied()
@@ -468,13 +513,25 @@ impl<'a> Model<'a> {
 
     /// The capacitance by the Value, which may name more behind it: `1uF 50V`.
     pub fn farads(&self, capacitor: &Part) -> Option<f64> {
-        let value = self.value(capacitor);
-        let first = value.split_whitespace().next()?;
-        let mut read = [value, first].into_iter().filter_map(|text| {
-            let quantity = parse_quantity(text).ok()?;
-            (quantity.dimension == Dimension::Farad).then_some(quantity.si)
-        });
-        read.next()
+        read_written(self.value(capacitor), Unit::Farad).ok()
+    }
+
+    pub fn on_net<'p>(&'p self, net: &'p str) -> impl Iterator<Item = &'p Part> {
+        let is_there = move |part: &&Part| part.pads.iter().any(|pad| pad.net == net);
+        self.parts.iter().filter(is_there)
+    }
+
+    pub fn capacitors_to_ground<'p>(&'p self, net: &'p str) -> impl Iterator<Item = &'p Part> {
+        self.on_net(net).filter(|part| {
+            classify::prefix_is(&part.reference, &["C"])
+                && part.pads.iter().any(|pad| is_ground(&pad.net))
+        })
+    }
+
+    /// Of all capacitors whose value can be read.
+    pub fn farads_to_ground(&self, net: &str) -> f64 {
+        let capacitors = self.capacitors_to_ground(net);
+        capacitors.filter_map(|part| self.farads(part)).sum()
     }
 
     /// Which copper layers are planes of ground or supplies: one net covers at
@@ -602,6 +659,7 @@ fn part_of(
         footprint: text(|footprint| &footprint.name),
         value,
         symbol: design.symbols.get(reference).cloned().unwrap_or_default(),
+        card: design.coil_cards.get(reference).cloned(),
         back: footprint.map(|footprint| footprint.back),
         center,
         pads,
@@ -666,7 +724,11 @@ fn tracks_of(shape: &Shape) -> Vec<Track> {
     let Some(net) = &shape.net else {
         return Vec::new();
     };
-    let Some((start, mid, end)) = arc_centreline(&shape.occupied) else {
+    let arc = match &shape.occupied {
+        Outline::Path(path) => arc_axis(path),
+        Outline::Circle { .. } => None,
+    };
+    let Some((start, mid, end, _)) = arc else {
         return track_of(shape).into_iter().collect();
     };
     let chords = boundary_segments(&Outline::Path(PathOutline {
@@ -684,29 +746,6 @@ fn tracks_of(shape: &Shape) -> Vec<Track> {
             b: piece[piece.len() - 1].1,
         })
         .collect()
-}
-
-/// Start, middle, and end of the route when the outline is an arc track: an
-/// outer arc, an end cap, an inner arc back, and a start cap.
-fn arc_centreline(outline: &Outline) -> Option<(Point, Point, Point)> {
-    let Outline::Path(path) = outline else {
-        return None;
-    };
-    let [Curve::Arc {
-        to: end_outer,
-        mid: mid_outer,
-    }, Curve::Arc { to: end_inner, .. }, Curve::Arc {
-        to: start_inner,
-        mid: mid_inner,
-    }, Curve::Arc { .. }] = path.segments.as_slice()
-    else {
-        return None;
-    };
-    Some((
-        midpoint(path.start, *start_inner),
-        midpoint(*mid_outer, *mid_inner),
-        midpoint(*end_outer, *end_inner),
-    ))
 }
 
 fn track_of(shape: &Shape) -> Option<Track> {

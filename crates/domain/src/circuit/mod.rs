@@ -2,6 +2,7 @@
 //! as well, and the nets between them. It is written as a netlist for a simulator, and its result file is read
 //! and measured here.
 
+mod capacitance;
 mod disturbance;
 mod gaps;
 mod netlist;
@@ -10,6 +11,7 @@ mod response;
 mod transient;
 mod value;
 
+pub use capacitance::BiasCurve;
 pub use disturbance::{Disturbance, Port, Supply, SurgePath, THIN_CABLE_FARADS};
 pub use netlist::{Analysis, Netlist, Points, Sweep};
 pub use rawfile::{RawError, RawPlot};
@@ -52,6 +54,8 @@ pub enum Element {
     },
     Capacitor {
         farads: f64,
+        /// What is left of it under voltage. Without one it is always the same.
+        curve: Option<BiasCurve>,
         esr: Option<f64>,
         esl: Option<f64>,
         /// The voltage across it when the time begins.
@@ -129,6 +133,19 @@ pub struct Breakdown {
     pub ohms: Option<f64>,
     /// The largest current that somebody knows its voltage for.
     pub known_to: Option<f64>,
+    pub beyond: Beyond,
+}
+
+/// How the voltage of a clamp goes on above the largest current that it is known
+/// for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Beyond {
+    /// As it came there.
+    #[default]
+    Straight,
+    Flat,
+    /// Twice as steeply as before.
+    Steep,
 }
 
 /// What a source gives over time.
@@ -262,6 +279,25 @@ impl Circuit {
     /// The same, on purpose: [`Self::gaps`] does not miss it.
     pub fn leave_out(&mut self, index: usize) {
         self.left_out.push(self.parts.remove(index).name);
+    }
+
+    /// The same with another course of these clamps beyond what is known of them.
+    pub fn with_clamps(&self, ways: &[(String, Beyond)]) -> Self {
+        let mut own = self.clone();
+        for part in &mut own.parts {
+            let way = ways.iter().find(|(name, _)| *name == part.name);
+            if let (
+                Some((_, beyond)),
+                Element::Diode(Diode {
+                    breakdown: Some(breakdown),
+                    ..
+                }),
+            ) = (way, &mut part.element)
+            {
+                breakdown.beyond = *beyond;
+            }
+        }
+        own
     }
 
     /// The nets that its parts are on, in the order of the parts.
@@ -445,6 +481,7 @@ pub(crate) mod tests {
     pub fn capacitor(farads: f64) -> Element {
         Element::Capacitor {
             farads,
+            curve: None,
             esr: None,
             esl: None,
             start: None,

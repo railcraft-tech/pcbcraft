@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::footprint::Setting;
 use crate::geometry::{Point, Window};
+use crate::schematic::TitleBlock;
 use crate::variant::{Variant, Variation};
 
 /// What a schematic wants on its board.
@@ -11,6 +13,8 @@ use crate::variant::{Variant, Variation};
 pub struct Wanted {
     pub parts: Vec<WantedPart>,
     pub variants: Vec<Variant>,
+    /// That of the main sheet.
+    pub title: TitleBlock,
 }
 
 /// A part as the schematic wants it on the board.
@@ -177,6 +181,7 @@ pub struct PlacedBoard {
     pub variants: Vec<Variant>,
     /// By the net.
     pub copper: BTreeMap<String, Copper>,
+    pub title: TitleBlock,
 }
 
 impl PlacedBoard {
@@ -189,6 +194,13 @@ impl PlacedBoard {
         };
         let new = wanted.iter().filter(|new| !is_there(new));
         new.cloned().collect()
+    }
+
+    /// Its title block with what that of the main sheet fills in. None when it says
+    /// that already.
+    pub fn new_title(&self, wanted: &TitleBlock) -> Option<TitleBlock> {
+        let new = self.title.filled_from(wanted);
+        (new != self.title).then_some(new)
     }
 }
 
@@ -218,6 +230,11 @@ pub struct Wishes {
     pub delete_copper: bool,
     /// These get the footprint of the library anew, by reference.
     pub refresh: BTreeSet<String>,
+    /// Parts that get a footprint have their pads as the library has them,
+    /// whatever somebody set on them.
+    pub reset_pads: bool,
+    /// The board gets the title block of the main sheet.
+    pub title: bool,
     /// Another footprint for parts without a symbol, by reference or id.
     pub footprints: BTreeMap<String, String>,
 }
@@ -233,6 +250,7 @@ pub struct BoardUpdate {
     pub parts: Vec<PartUpdate>,
     /// What the list of variants gets.
     pub variants: Vec<Variant>,
+    pub title: Option<TitleBlock>,
     /// Placed parts that the schematic does not have.
     pub extra: Vec<Extra>,
     pub nets: Vec<NetMove>,
@@ -249,7 +267,23 @@ pub struct PartUpdate {
     pub wanted: usize,
     /// It gets another footprint, or the same one anew.
     pub is_exchanged: bool,
+    /// What somebody set on its pads goes then.
+    pub resets_pads: bool,
     pub differences: Vec<Difference>,
+}
+
+/// What a part lost or kept when it got a footprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPart {
+    pub reference: String,
+    /// What was set on its pads.
+    pub settings: Vec<Setting>,
+    /// Texts that somebody had moved, and that are where the new footprint has
+    /// them, by the names of their fields.
+    pub reset_texts: Vec<String>,
+    /// How many drawings it had on each layer that its library does not have. They
+    /// are gone.
+    pub lost_drawings: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,6 +357,7 @@ impl BoardUpdate {
         self.add.is_empty()
             && self.parts.is_empty()
             && self.variants.is_empty()
+            && self.title.is_none()
             && self.nets.is_empty()
             && !self.extra.iter().any(|extra| extra.is_deleted)
             && !self.left.iter().any(|left| left.is_deleted)
@@ -390,6 +425,7 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
                 placed: place,
                 wanted: index,
                 is_exchanged,
+                resets_pads: wishes.reset_pads,
                 differences,
             });
         }

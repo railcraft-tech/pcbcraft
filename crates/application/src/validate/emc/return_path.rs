@@ -107,17 +107,18 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .into_iter()
         .zip(repairs)
         .map(|(own, repair)| {
-            let status = if model.is_clock(&own.via.net, &clock) {
-                TestStatus::Failed
-            } else {
-                TestStatus::Warning
+            let net = &own.via.net;
+            let is_fast = model.is_clock(net, &clock) && model.slow_hertz(net).is_none();
+            let status = match is_fast {
+                true => TestStatus::Failed,
+                false => TestStatus::Warning,
             };
             let limit = match own.need {
                 Need::Capacitor { .. } => settings.capacitor_mm,
                 _ => radius,
             };
-            let finding = Finding::new(status, own.text(&planes, limit))
-                .net(&own.via.net)
+            let finding = Finding::new(status, own.text(&model.told_net(net), &planes, limit))
+                .net(net)
                 .at(own.via.at)
                 .measured(own.away.unwrap_or(f64::INFINITY), limit, "mm")
                 .repair(repair);
@@ -132,6 +133,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             "all {count} signal vias lack a ground via within {radius:.1} mm"
         )];
     }
+    notes.extend(model.named_clocks(&findings));
     Line {
         notes,
         ..finish(NAME, findings)
@@ -139,8 +141,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
 }
 
 impl Lonely {
-    fn text(&self, planes: &Planes, limit: f64) -> String {
-        let (net, at) = (&self.via.net, self.via.at);
+    fn text(&self, net: &str, planes: &Planes, limit: f64) -> String {
+        let at = self.via.at;
         let start = format!("{net} via at {:.2},{:.2}", at.x, at.y);
         let away = |none: &str| match (self.away, &self.part) {
             (Some(gap), Some(part)) => format!("the nearest is {part}, {gap:.2} mm away"),
@@ -343,6 +345,35 @@ mod tests {
         board.shapes.push(via("GND", Point::new(40.5, 40.0)));
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "return-path").status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_slow_clock_only_warns_when_somebody_says_how_slow_it_is() {
+        let mut board = quiet();
+        board.copper_layers = four_layers();
+        board.shapes.push(via("CLK32", Point::new(40.0, 40.0)));
+        let found = |hertz: Option<f64>| {
+            let mut design = Design::default();
+            let own = hertz.map(|hertz| ("CLK32".to_string(), hertz.into()));
+            design.product.frequencies.extend(own);
+            let lines = run_with_design(&board, &design, &spec_only());
+            let own = line(&lines, "return-path");
+            (own.status, own.printed().join("; "))
+        };
+        let (status, text) = found(None);
+        assert_eq!(status, TestStatus::Failed);
+        let note = "taken for fast clocks by their names: CLK32. One below 1 MHz only warns when product.frequencies names it";
+        assert!(text.contains(note), "{text}");
+        let (status, text) = found(Some(32768.0));
+        assert_eq!(status, TestStatus::Warning);
+        assert!(
+            text.contains("CLK32 (32.768 kHz) via at 40.00,40.00"),
+            "{text}"
+        );
+        assert!(!text.contains("by their names"), "{text}");
+        let (status, text) = found(Some(8e6));
+        assert_eq!(status, TestStatus::Failed);
+        assert!(!text.contains("by their names"), "{text}");
     }
 
     #[test]

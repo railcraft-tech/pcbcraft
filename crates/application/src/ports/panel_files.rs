@@ -26,8 +26,15 @@ pub trait PanelFiles: Sync {
         output: &Path,
     ) -> anyhow::Result<MadePanel>;
 
-    /// Writes them, and says which files there are now.
-    fn write(&self, output: &Path, made: &MadePanel) -> anyhow::Result<Vec<PathBuf>>;
+    fn write(&self, output: &Path, made: &MadePanel) -> anyhow::Result<WrittenPanel>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrittenPanel {
+    /// The files that there are now.
+    pub files: Vec<PathBuf>,
+    /// Another panel was in this place.
+    pub was_other: bool,
 }
 
 #[derive(Debug, Clone)]

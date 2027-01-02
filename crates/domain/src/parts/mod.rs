@@ -23,4 +23,4 @@ pub use offer::{ElecParam, PartRecord};
 pub use pcbway::{matches as pcbway_matches, PcbwayQuery};
 pub use search::{parse_spec, Item, Query, SpecError, SpecFile, SupplierCatalog};
 pub use supplier::Supplier;
-pub use units::{parse_quantity, schematic_ohms, Dimension, Quantity};
+pub use units::{parse_quantity, Dimension, Quantity};

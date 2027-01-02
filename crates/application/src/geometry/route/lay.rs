@@ -13,8 +13,8 @@ const SNAP_MM: f64 = 0.25;
 /// This close to the end of a track it ends there, not beside it.
 const END_MM: f64 = 0.1;
 
-/// Pieces that would break rules, with those rules.
-pub(super) type Broken = Vec<(Change, Vec<Measure>)>;
+/// The pieces of a way, each with the rules that it would break.
+pub(super) type Laid = Vec<(Change, Vec<Measure>)>;
 
 /// Where a piece breaks a rule. For a via the layer is the one past the last.
 #[derive(Debug, Clone, Copy)]
@@ -242,9 +242,8 @@ impl Router {
         }
     }
 
-    /// The pieces that would break rules when they are laid just as the grid
-    /// has them.
-    pub fn broken(&self, net: &str, way: &Way, legs: &[Leg]) -> Broken {
+    /// The pieces of a way just as the grid has them.
+    pub fn laid(&self, net: &str, way: &Way, legs: &[Leg]) -> Laid {
         let grid = self.site.copper.scene.grid();
         let tracks = legs
             .iter()
@@ -255,7 +254,7 @@ impl Router {
             let broken = self.site.copper.broken_by(&piece);
             (piece, broken)
         });
-        pieces.filter(|(_, broken)| !broken.is_empty()).collect()
+        pieces.collect()
     }
 }
 

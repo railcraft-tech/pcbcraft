@@ -5,6 +5,9 @@
 //
 //   coil    the inductor of the filter, for example L1. Required
 //   net     its net on the side of the converter. Required
+//   through the parts between `net` and the converter, such as a fuse and a
+//           transistor, and what each has when it is on: {"F1":"0.2Ω","Q1":"50mΩ"}.
+//           The capacitors behind them count too, and the converter is at the end
 //   volts   the lowest input voltage. Required
 //   watts   the input power of the converter. Required
 //   real    what the parts are in use, by reference, for example
@@ -19,7 +22,8 @@
 // `assumed`. The symbol or the footprint says which capacitor it is. When they
 // do not, one from 47 uF on is taken for an electrolytic and is in `guessed`: a
 // big ceramic damps much less than that. The supply counts as ideal, so a long
-// cable is one more inductance that this does not see.
+// cable is one more inductance that this does not see. `notes` names capacitors
+// that are left out behind a fuse, a bead, a transistor, or a diode.
 
 import "real-parts" as parts;
 
@@ -31,11 +35,13 @@ let ground = ARGS.ground ?? "GND";
 let s = schematic();
 let zero = s.net(ground).net;
 let nets = parts::sides(s, ARGS.coil, ARGS.net);
-let net = nets[0];
 let input = nets[1];
-let refs = [ARGS.coil] + parts::capacitors(s, nets, zero);
-let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, ());
+let way = parts::way(s, nets[0], ARGS.through ?? #{}, zero);
+let net = way.nets[-1];
+let refs = [ARGS.coil] + parts::capacitors(s, [input] + way.nets, zero);
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, (), ());
 let c = taken.circuit;
+for link in way.links { c.resistor(link.name, link.nets, link.ohms); }
 c.voltage("supply", [input, zero], ARGS.volts);
 
 let filter = c.impedance(net, #{ from: "100Hz", to: "10MHz", points: 200 });
@@ -54,6 +60,7 @@ let margin = 20.0 * (converter / peak.ohm).log();
     converterOhm: converter,
     marginDb: (margin * 10.0).round() / 10.0,
     ok: margin >= 6.0,
+    notes: parts::behind(s, [input] + way.nets, [ARGS.coil] + way.links.map(|link| link.name), zero),
     assumed: taken.assumed,
     guessed: taken.guessed,
 }

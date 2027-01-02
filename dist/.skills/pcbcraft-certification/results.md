@@ -16,7 +16,7 @@ Read in this order. A green line at the end is worth little while something abov
 | Distances, lengths, areas, missing parts | Exact for the saved file, with the zones as they were filled last |
 | Impedance of a line | Good, when the stackup is the one of the fabricator |
 | Inductance of a way to the ground | Good for comparing two places. The leads inside the part are not in it |
-| Simulation below about 1 MHz | As good as the values in the file. `keeps`, ESR, and the load decide |
+| Simulation below about 1 MHz | As good as the values in the file. `keeps`, ESR, and the load decide. With one share as `keeps` the peak of a surge or a hot plug is too low: give the points of the curve |
 | Simulation of a discharge or a burst | The order of size. A factor of two in both directions is possible: what jumps over on the board is not in it |
 | A filter above about 10 MHz | Too good. On a real board the noise goes past the filter |
 | `cavity-resonance` | A place in the spectrum to look at. No finding |
@@ -42,7 +42,7 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 
 | Check | A real problem when | Usual false alarm |
 |---|---|---|
-| `port-protection` | A line of a port goes to a chip without a clamp, or only through a ferrite | A clamp that nobody can recognise, such as a chip with protection inside. Read its datasheet, then name the pin in `bare`. A button that only a finger reaches, with 1 kΩ and then 100 nF at the chip: cheap to turn around, and no reason to stop an order. When the symbol of a TVS is a plain diode, repair the symbol |
+| `port-protection` | A line of a port goes to a chip without a clamp, or only through a ferrite. Also when it passes: its note names the clamps, and nobody compared their voltage with the chip. Write a `PortImmunity` for those | A clamp that nobody can recognise, such as a chip with protection inside. Read its datasheet, then name the pin in `bare`. A button that only a finger reaches, with 1 kΩ and then 100 nF at the chip: cheap to turn around, and no reason to stop an order. When the symbol of a TVS is a plain diode, repair the symbol |
 | "no pin was looked at" | Always: the question is open | |
 | `esd-path` | The way to the ground is long, or a part hangs before the clamp | A clamp of a line that never leaves the case |
 | `io-filtering` | An outside cable has neither bead nor clamp | A connector inside the case, while `product.ports` is not filled in |
@@ -56,7 +56,7 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | `diff-pair-skew` | Above its limit on a fast pair with a cable: the difference becomes noise on the cable | A pair inside the case, just above the limit. A way that the line does not name (`judged by all their track`) |
 | `crosstalk` | One of the two leads outside, the other is a clock, from about 1 % on | Two slow lines, or two of the same bus |
 | `board-edge` | A clock at the edge | Slow lines. Ground along the edge is still cheap |
-| `inductor-leakage` | A crystal or an analog input beside an open coil | A shielded coil whose name does not say so |
+| `inductor-leakage` | A crystal or an analog input beside an open coil | A shielded coil when neither its name nor its catalog card says so. A note names it: look into the datasheet, and write `shielded` into its value |
 | `cavity-resonance` | Never by itself | Its frequency next to a harmonic of a clock is a hint where to hold the probe |
 
 **The script `plane-gaps`** walks along all tracks, so most of its findings on a dense board are slow lines: a button, a reset, a LED, a supply that is a track. Judge the clocks, the pairs, the switching nets, and the lines of ports, and among them those with the longest way around. A slow line counts when it leads to a connector outside or runs beside a fast one.
@@ -70,7 +70,10 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | The voltage behind the clamp is too high, and `way` is above about 2 nH | The copper is the problem, not the clamp | Move the clamp to its via, two vias at the pad, the track through the pad |
 | Too high with a short way | The clamp is too weak or too far from the voltage of the chip | A clamp with a lower voltage at 16 A, a resistor behind it, more capacitance |
 | Too high for only some nanoseconds | The chip may stand it, but nobody promises it | Resistor or bead between clamp and chip |
-| The current of the clamp is beyond `clamp_at` | The datasheet does not speak of this pulse | A larger one. Take the line as failed |
+| "D1 takes less than 1 %" of the charge, also on a line that passes | Something behind the clamp conducts at a lower voltage and takes the pulse, or a large capacitor takes it up, which is good. The clamp does nothing | A clamp with a lower voltage, or a resistor between it and the chip. Look at the limit of the part that takes the charge |
+| The current of the clamp is beyond `clamp_at` | The datasheet does not speak of this pulse. The line still passes or fails when that decides nothing | A larger one, when the current is far beyond. A clamp can also break, which no calculation here sees |
+| "nobody knows", with `clamp_at` | Whether the limit holds depends on how the clamp goes on beyond its datasheet | A point at a larger current from the curve of the datasheet, such as the TLP curve, in `clamp` and `clamp_at`. Else a larger clamp |
+| "nobody knows", with a range | Whether the limit holds depends on a value that somebody gave as a range | Find the value out, or change the circuit so that it holds in every case. Do not narrow the range to get a green line |
 | `energy` too high at `surge` | The clamp dies, and usually becomes a short | A larger clamp, a fuse before it, a resistor when the line allows one |
 | Below ground at the negative pulse | The clamp conducts forward: about −1 V to some volts | Compare with the absolute minimum of the chip. A diode against wrong polarity may take the pulse alone |
 | The supply is too low for too long at `dip` | The controller resets | More capacitance behind a diode, a lower threshold. Or accept the restart: often allowed, when the user writes it down |

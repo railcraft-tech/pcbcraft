@@ -17,9 +17,10 @@ pub use cache::{cache_name, load_cached, load_clearance_rules};
 pub use facts::parse_facts;
 pub(crate) use footprints::library_footprint;
 pub use footprints::parse_footprints;
-pub(crate) use graphics::hidden;
+pub(crate) use graphics::{hidden, stays_upright};
 pub use items::{board_items, load_board_items};
 pub(crate) use tracks::holds;
+pub(crate) use zones::link_of;
 
 use std::collections::HashMap;
 
@@ -240,6 +241,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
         },
         no_plated_hole_in_yard: severity(&value, "pth_inside_courtyard") == Some("error"),
         no_plain_hole_in_yard: severity(&value, "npth_inside_courtyard") == Some("error"),
+        min_silk_clearance: number("min_silk_clearance", 0.0),
         min_hole_to_hole: least(Minimum::HoleToHole, 0.0),
         min_track_width: least(Minimum::TrackWidth, 0.0),
         min_via_diameter: least(Minimum::ViaDiameter, 0.0),

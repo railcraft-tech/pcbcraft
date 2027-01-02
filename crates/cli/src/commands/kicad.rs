@@ -18,7 +18,7 @@ use pcbcraft_application::schematic;
 use pcbcraft_domain::board_update::Wishes;
 use pcbcraft_domain::schematic::FlawKind;
 use pcbcraft_domain::validate::Violation;
-use pcbcraft_kicad::project::{require_file, resolve_in};
+use pcbcraft_kicad::project::{require_file, resolve_in, schematic_of};
 use pcbcraft_kicad::{KiCad, KiCadCli};
 use pcbcraft_kicad_client::{KicadApi, LiveSchematic};
 use serde::de::DeserializeOwned;
@@ -177,6 +177,19 @@ pub struct UpdatePcbArgs {
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     #[serde(default)]
     refresh: Vec<String>,
+    /// Take the pads of these parts as the library has them. Otherwise they keep
+    /// what was set on them on the board and the library does not say: how they
+    /// join a zone, clearances, and margins. For a footprint that was corrected
+    /// by taking such a setting out of it.
+    #[arg(long)]
+    #[serde(default)]
+    reset_pads: bool,
+    /// Take over the title block of the main sheet, such as its revision, which
+    /// the Gerber job file has from the board. A row that is empty in the sheet
+    /// stays as the board has it.
+    #[arg(long)]
+    #[serde(default)]
+    title: bool,
     /// Another footprint for a part that is only on the board, such as a hole
     /// without a symbol. The part is named by its reference or id. Can be given
     /// more than once.
@@ -302,10 +315,10 @@ fn footprints(pairs: &[String]) -> Result<BTreeMap<String, String>> {
 pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
     Outcome::from_result((|| {
         let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
-        let schematic = project.schematic.context("the project has no schematic")?;
-        require_file(&schematic, "schematic")?;
-        let board = project.board.context("the project has no board")?;
-        let (schematic, board) = (resolved(&schematic)?, existing_board(&board)?);
+        let schematic = schematic_of(&project)?;
+        require_file(schematic, "schematic")?;
+        let board = project.board.as_ref().context("the project has no board")?;
+        let (schematic, board) = (resolved(schematic)?, existing_board(board)?);
         let kicad = KiCad::from_env();
         let desk = board_update::Desk {
             schematic: &schematic,
@@ -320,6 +333,8 @@ pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
                 delete_extra: args.delete_extra,
                 delete_copper: args.delete_copper,
                 refresh: args.refresh.iter().cloned().collect(),
+                reset_pads: args.reset_pads,
+                title: args.title,
                 footprints: footprints(&args.footprint)?,
             },
             apply: args.apply,
@@ -339,10 +354,10 @@ pub fn resolve(cwd: &Path, args: &ResolveArgs) -> Outcome {
                 "edits is for the board. Save the schematic in KiCad"
             );
             let project = resolve_in(cwd, input, None, args.board.as_deref())?;
-            let main = project.schematic.context("the project has no schematic")?;
-            require_file(&main, "schematic")?;
+            let main = schematic_of(&project)?;
+            require_file(main, "schematic")?;
             let resolve = |desk: &schematic::Desk| schematic::resolve(desk, args.decision);
-            return Outcome::json(at_schematic(&main, resolve)?);
+            return Outcome::json(at_schematic(main, resolve)?);
         }
         let project = resolve_in(cwd, input, None, args.board.as_deref())?;
         let board = project.board.context("the project has no board")?;

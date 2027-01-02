@@ -2,10 +2,64 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## 2027-01-02
+
+What the [review of plan 023](context/plans/023-the-journal-of-the-decoder.md#the-review-of-the-pull-request) found.
+
+### Changed
+
+- `Simulation`, `PortImmunity`, and `FrequencyResponse` judge `min` and `max` of a limit each by itself. When different cases of a range miss them, both are named.
+- `Simulation` and `PortImmunity` let each clamp go on by itself beyond its datasheet, in every mixture of up to 4 of them. Before, all went on in the same way, and a limit could pass that one clamp alone breaks. For more than 4 a limit that seems to hold has no result.
+- A limit that holds, and that one of these clamps leaves open, names the case in its warning.
+- `CplRotation` reads the plus that is drawn beside a pad, and takes a mark for the cathode on diodes only, also on those called `TVS1`, `ZD1`, or `DS1`. An electrolytic capacitor that lies right is no longer to be turned.
+- `impedance`, `gain`, and `FrequencyResponse` say when a capacitor has a higher voltage than the last one of its `keeps`.
+- The scripts that simulate stop when a part that you name is not fitted.
+
+### Fixed
+
+- `PortImmunity` counted a current that flows all the time as a share of the pulse, so a diode far from the port could take 100 %.
+- Three or more capacitors with a curve as `keeps` and `esr: 0` on one net did not come to an end.
+- A limit of 0 was never the worst case of a range.
+- `EMCValidator` read the `10u` of a coil as 10 µΩ and took it for a wire, or for a shield that lies on ground.
+- `unroute` took a track away whose round end still touches another pad or track, and kept a blind via for a pour that it does not reach.
+- `find_place` with `reach` took another pad of the same part for the rest of its net.
+- `stackup apply --vias open` left a board as it was that had only one of the two rows for filled and capped vias.
+- `kicad update-pcb`: a footprint file that cannot be read no longer stops an update that replaces this footprint. A new footprint that is drawn like the old one does not take over the settings of the old library. A text that KiCad turned by half a turn does not count as moved by hand.
+- The box of a text knows italic letters, and no longer takes the letters of a font of the system for those of KiCad. `covers` counts the lines of its own part also after a second change to a text that was moved.
+- `d.summary()` takes much less time for a draft with many nets.
+
 ## 2027-01-01
+
+Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among others.
 
 ### Added
 
+- `project new NAME`, and `project_new` over MCP, make a KiCad project: an empty schematic, an empty board, and KiCad's usual rules. Nothing that is there is written over. See [A new project](docs/user-guide/kicad.md#a-new-project).
+- `pcbcraft --version`, the JSON of `tests run`, a saved baseline, and the record of `export evidence` say which build it is: `0.1.0 (a03e14b)`. When another build than the one of the baseline finds something new or gone, a note says so.
+- `ResistorPower` and `VoltageRating` take `headrooms`, a headroom for single parts: `{"C103": 1.3}`. The part is still judged, and its line says so.
+- `Simulation`, `PortImmunity`, and `FrequencyResponse` take a range as a value: `"value": ["0.5nH", "2nH"]`, for up to 5 parts. Every combination is calculated, and a limit that only holds in some of them has no result.
+- `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts take a fuse and a diode of the schematic, when you say what they do: `"F1": { "value": "0.3Ω" }`, `"D1": { "forward": "0.5V", "at": "1A" }`. The names of its pins say which way a diode conducts.
+- `export gerbers` says when the schematic has a revision that the board does not have, because the files for the factory take it from the board.
+- The scripts `emi-filter` and `filter-damping` take `through`, the fuse and the transistor between the filter and the converter: `{"F1": "0.2Ω", "Q1": "50mΩ"}`. Without it, `notes` names the capacitors behind such parts, which are not in the answer.
+- `stackup apply --vias filled-capped` writes into the board that its vias are filled and capped, and the answer says what to ask for in the order.
+- `components show` says with `fetchedAt` of which day the stock and the price of the card are.
+- `keeps` takes the share of a ceramic capacitor at several voltages, such as `{"0V": 1, "12V": 0.5, "25V": 0.2}`, in `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts. One number for all voltages made the peak of a hot plug too low. A note says when the voltage goes beyond the last one.
+- `PortImmunity` says which share of a pulse each diode takes.
+- `kicad update-pcb` lists in `padSettings` what somebody had set on the pads of a part that gets a footprint, such as a solid connection to a zone, and whether it was kept. `--reset-pads` takes the pads as the library has them.
+- `kicad update-pcb` lists in `titleBlock` where the title block of the board is not that of the main sheet, such as an old revision, which the Gerber job file has from the board. `--title` takes it over.
+- `kicad update-pcb` names the errors that the DRC had before (`drc.stayed`), and counts in `notes` the lines that somebody drew on a part and that went with its old footprint.
+- Scripts: `d.summary()`, `d.verify()`, and `apply` list with `alreadyThere` the new tracks and vias that the board has already.
+- Scripts: `d.verify()` and `apply` name with `stayed` the errors that were there before the draft, and `d.summary()` and `apply` name with `stillOpen` the nets that were.
+- Scripts: `unroute` names the pads of other parts that its tracks led to (`alsoAt`), and the tracks that stopped beside a pad and went too (`looseNear`).
+- Scripts: `covers` of a text also names the part that will stand on it (`what: "body"`), and what is nearer than the silkscreen clearance of the board, with `gapMm`. The lines of its own part count for a text that was moved.
+- Scripts: `move`, `move_all`, and `d.summary()` name with `overlaps` the parts that a part lies on without breaking a rule, because a footprint has no courtyard.
+- Scripts: `find_place` takes `over_tracks: true`, so that tracks and vias close no place, and `reach: true`, which says of each place whether tracks get from there to the nets of the part. The answer names what has to move, and how far, and begins with the place where that is least.
+- Scripts: when nothing fits, `find_place` lists with `almost` the places where least is missing, and the parts that close them.
+- Scripts: the `violations` of a part that is moved have `missingMm`, how much farther away each thing would have to be.
+- Scripts: `route` and `autoroute` say for each thing in the way of an open net how much is missing (`missingMm`), and for a via where it would be out of the way (`moveTo`). When no reason is known, `why` says it.
+- Scripts: `hints` of `route`, `autoroute`, and `improve` names what the board does and the run was not allowed to do, such as vias in pads or smaller vias than the net class has. On a dense board these settings decided more than the time.
+- Scripts and `geometry check`: an entry of `violations` has the `id` of the track or via of the board.
+- Scripts: a `Shape` of a closed board outline or cutout has `segments`, its lines and arcs with their ends. `ends` is there for every line and arc that somebody drew, on any layer.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
 - `script api` and MCP `script_api` accept section links such as `Board.md#padreference-number`.
@@ -13,6 +67,46 @@ What changes for whoever uses pcbcraft, newest first. There are no numbered rele
 ### Changed
 
 - `EMCValidator` estimates inductance for `converter-loop` when `estimateInductance: true` is set in the check settings. The check still judges loop length and nearby capacitance. Older baselines with estimates continue to match their findings.
+- `export cpl` and `CplRotation`: the common rules by footprint, such as `^DFN-`, leave out a footprint with EasyEDA's name, such as `DFN-3L_L1.0-W0.6-P0.65-BR`. It lies right already, and was turned wrongly. The report names these parts. Rules for an LCSC number, of `--corrections`, and of `corrections.yaml` hold for it as before. **The CPL of a board with such parts changes.**
+- `CplRotation` knows the plus and the minus of more parts: pins called `+` and `-`, and pad 1 of KiCad's `D_…`, `LED_…`, and `CP_…`. It no longer asks to turn an LED or an electrolytic capacitor that lies right.
+- `CatalogValue` reads a value with more in it than the number, such as `1uF 50V`, and names everything that is wrong with a part, not only the first thing.
+- A part without a tolerance or a rating in the catalog is a test without a result, and a baseline keeps it, because the next run misses the same fact.
+- The script `hot-plug` lets the capacitance of a ceramic capacitor fall while the voltage rises, before it took half of the value. Its peaks are higher now: 13.1 V instead of 9.9 V on one board at 5 V. Give it the curve of your capacitor, because the usual one is an estimate.
+- The script `port-events` does the same when it knows the `supply`, before it took half of the value at every voltage. Its peaks at a supply input are higher now. `pdn`, `emi-filter`, and `filter-damping` keep to half of the value and say so.
+- `EMCValidator`, `port-protection` no longer says "nothing before" a chip when a capacitor or two diodes are there. It names what is there and what would be enough.
+- `EMCValidator`, `port-protection`: two diodes, one to ground and one to a supply, protect a pin when that supply has 1 µF or a clamp. That also holds for two in one body, such as a BAV99, for which the name of the supply was enough before.
+- `EMCValidator`, `port-protection` names the clamps whose voltage nobody compared with what the chip bears. The line stays green; `PortImmunity` makes the comparison.
+- `Simulation` and `PortImmunity` no longer pass or fail by a guess. When a clamp carries more than its datasheet speaks of, its voltage is also taken as flat from there on and as rising twice as steeply. When the answer depends on that, the test has no result, which counts as failed: a run that was green can turn red. The line says which point of the datasheet would settle it.
+- `EMCValidator`, `decoupling` takes a capacitor in 0402 or smaller for a fast one, whatever its value. It asked for 1 µF or less beside 4.7 µF in 0402.
+- `EMCValidator`, `return-path` and `board-edge` only warn for a clock below 1 MHz that `product.frequencies` names, and say its frequency. When one fails that is known only by its name, a note says where to write how slow it is.
+- `EMCValidator`, `inductor-leakage` leaves out a coil with a shield by its catalog card (`components sync`), and a note names these. For any other coil that it finds, a note says how to settle it.
+- `EMCValidator`, `harmonic-limits` no longer counts as a skipped test when nobody turned it on. Its line says `off by default`, its `status` in the JSON is `off`, and JUnit leaves it out. A record of `export evidence` lists it under "Nobody asked for".
+- Simulations say of a part that you described by hand on other nets that it is "in the circuit only on other nets", before it was "not in the circuit".
+- `kicad update-pcb --refresh` keeps how pads join a zone, their clearances, margins, and teardrops, where the library says nothing about them. They were lost without a word.
+- `kicad update-pcb`: with another footprint of the same size, a text that was moved or changed on the board stays as it is. Otherwise `notes` names it.
+- `b.texts()` also lists texts without an id, with `textId: ()`. `set_text` says what is wrong with such a text, and `kicad update-pcb --refresh` gives it an id.
+- `find_free` with `almost` names everything in the way of a place. It left out what lay on one side of the point, so places looked nearly free that were not. `missingMm` was also too small for some things that the via would lie on: only the clearance, without the way out of them.
+- `apply` leaves out a track or via that the board has already, before it refused the whole draft.
+- `unroute` of a part leaves the vias that a neighbour needs to reach a plane.
+- `JLCPCBDFM` and `panel make` judge a gap at a limit alike wherever it is on the board. A gap of exactly 0.005 mm was found on a panel and not on its board.
+- `JLCPCBDFM`, `body-to-edge` leaves out what has no body: a pad for a wire, a test point, a jumper.
+- The box of a text is as large as its letters, before it had up to 0.15 mm to spare. `JLCPCBDFM`, `silk-to-pad` finds fewer texts beside pads that are far enough. Findings about texts have another place, so save your baseline again.
+- `.pcbcraft/` gets a `.gitignore` with its first file, so a command that only reads a board leaves nothing that Git shows. The cards of the parts and downloaded footprints are still seen, because a project may keep them. A `.gitignore` of yours stays as it is.
+- `parts download-model` places a 3D model by its own file, which KiCad reads. Before, it took the other drawing that EasyEDA has of a part, and a model such as that of C7502711 was 0.26 mm deep in the board. Where the two differ, a note says to look at pin 1.
+- `spice run` names in `messages` the lines that do nothing there, such as `.meas`, and how to write them. Before, the answer came without their number and without a word.
+- The script `hot-plug` takes what is behind the net, `more=["F1","FB1"]`, and `clamps`, and says with `behind` how high each of the next nets goes. Before, it only knew the net itself, which a chip behind a fuse or a clamp never sees like that.
+- The script `emi-filter` warns in `notes` when `net` looks like the side of the cable, because a connector is on it and none on the other side.
+- Scripts: `autoroute` keeps a tenth of its time to say what is in the way of each net that stays open. Before, a run that used all of its time named only the pads.
+- Scripts: `improve` lists in `violations` the rules that the draft breaks, and is not `ok` with them.
+- Scripts: `find_place` and `arrange` keep away from parts without a courtyard.
+- `geometry find-symbol`: `window` is as large as the part, without its texts.
+- A board that is named by itself, with `--board` or as the file, finds its schematic: that of the project that was named too, or the one beside it. It was "project has no schematic".
+- `panel make` says of each thing in the way of a tab how much is missing, such as `0.05 mm too near`, and when it replaces another panel, that the exports of that one are old.
+- `panel make` with tabs no longer says that a part is "closer than 0 mm to a V-cut".
+- The board of a draft (`d.as_board()`) keeps the `id` of tracks and vias, and new tracks have `ends`.
+- Schematic drafts: `all_sheets` also fills in the title blocks of sheets that later steps make.
+- Schematic drafts: a text on the empty main sheet no longer pushes the boxes of new sheets off the paper. The paper grows, as it does without the text.
+- Schematic drafts: `style` for pins on two sheets or more goes for the boxes between them too, and not only for the lines at the pins.
 - MCP gives the answer priority within its 256 KiB text limit and shortens long notes. Inline JSON from `geometry_dump` uses compact output.
 - Repeated net queries reuse the parsed graph, and `net dump` uses a per-layer point index to find copper contacts.
 

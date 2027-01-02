@@ -61,6 +61,9 @@ pub struct Supply {
 /// Before the names of its parts and nets.
 const PREFIX: &str = "event ";
 
+/// The way from the supply to the port.
+const FEED: &str = "feed";
+
 /// How long the supply takes to go down and up.
 const DIP_EDGE: f64 = 1e-6;
 
@@ -124,6 +127,11 @@ impl Disturbance {
         name.starts_with(PREFIX)
     }
 
+    /// Whether a pulse comes out of this part, and not what feeds the port.
+    pub(super) fn is_generator(name: &str) -> bool {
+        name.strip_prefix(PREFIX).is_some_and(|own| own != FEED)
+    }
+
     /// How long it takes to see what it does.
     pub fn duration(&self) -> f64 {
         match self {
@@ -176,6 +184,7 @@ impl Disturbance {
         let resistor = |ohms| Element::Resistor { ohms };
         let capacitor = |farads, ohms| Element::Capacitor {
             farads,
+            curve: None,
             esr: Some(ohms),
             esl: Some(0.0),
             start: None,
@@ -210,7 +219,7 @@ impl Disturbance {
                 },
                 _ => coil(1.5e-3, ohms),
             };
-            add("feed", ["*supply", net], line);
+            add(FEED, ["*supply", net], line);
         }
         match self {
             Self::Dip { .. } => {}

@@ -11,7 +11,7 @@ use super::super::pours::Group;
 use super::copper::Copper;
 use super::engine::InTime;
 use super::find::{beside, Finder, Mode, Part};
-use super::lay::{Broken, Spot};
+use super::lay::{Laid, Spot};
 use super::pieces::Piece;
 use super::site::{Counted, Site};
 use super::traffic::Place;
@@ -129,7 +129,7 @@ impl Router {
             return Ok(victims);
         }
         let shapes = &self.site.copper.board().shapes;
-        for (piece, measures) in self.broken(net, way, legs) {
+        for (piece, measures) in self.laid(net, way, legs) {
             for measure in measures {
                 let other = measure
                     .other
@@ -196,19 +196,18 @@ impl Router {
         });
     }
 
-    /// The cheapest way through copper of others, and the pieces of it that
-    /// would break rules, with those rules. It goes from the first group to
-    /// any other.
-    pub fn in_the_way(&mut self, net: &str, groups: &[Group]) -> Option<(Way, Broken)> {
+    /// The cheapest way through copper of others, and its pieces with the rules
+    /// that they would break. It goes from the first group to any other.
+    pub fn in_the_way(&mut self, net: &str, groups: &[Group]) -> Option<(Way, Laid)> {
         self.finder.turn_to(beside(&self.site.copper, net));
         let way = self.find(net, groups, Mode::Through, &|| true)?;
         let legs = self.finder.legs(&self.site, net, &way, Mode::Through);
-        let broken = self.broken(net, &way, &legs);
-        Some((way, broken))
+        let laid = self.laid(net, &way, &legs);
+        Some((way, laid))
     }
 
     /// Of the rules that pieces break with one object only the worst.
-    pub fn worst(&self, broken: &Broken) -> Vec<Measure> {
+    pub fn worst(&self, laid: &Laid) -> Vec<Worst> {
         let shapes = &self.site.copper.board().shapes;
         let object = |measure: &Measure| {
             let index = measure.other?;
@@ -221,17 +220,38 @@ impl Router {
                 ),
             })
         };
-        let mut worst: Vec<Measure> = Vec::new();
-        for measure in broken.iter().flat_map(|piece| &piece.1) {
+        let broken = laid.iter().flat_map(|(piece, broken)| {
+            let missing = self.site.copper.missing(piece, broken);
+            broken.iter().zip(missing)
+        });
+        let mut worst: Vec<Worst> = Vec::new();
+        for (measure, missing) in broken {
+            let new = Worst {
+                measure: measure.clone(),
+                missing,
+            };
             let own = object(measure);
             let mut known = worst.iter_mut();
-            match known.find(|known| own.is_some() && object(known) == own) {
-                Some(known) if known.margin() <= measure.margin() => {}
-                Some(known) => *known = measure.clone(),
-                None => worst.push(measure.clone()),
+            match known.find(|known| own.is_some() && object(&known.measure) == own) {
+                Some(known) if known.short() >= new.short() => {}
+                Some(known) => *known = new,
+                None => worst.push(new),
             }
         }
         worst
+    }
+}
+
+/// The worst rule that a way breaks with one object.
+pub(super) struct Worst {
+    pub measure: Measure,
+    /// How much farther away the object would have to be, where that helps.
+    pub missing: Option<f64>,
+}
+
+impl Worst {
+    fn short(&self) -> f64 {
+        self.missing.unwrap_or(-self.measure.margin())
     }
 }
 

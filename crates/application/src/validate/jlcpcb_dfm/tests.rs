@@ -163,6 +163,31 @@ fn smd_pads_closer_than_0_15_mm_fail() {
 }
 
 #[test]
+fn a_gap_at_a_limit_is_judged_alike_everywhere_on_the_board() {
+    let findings = |x: f64, gap: f64| {
+        let middle = Point::new(x, 50.0);
+        let beside = Point::new(x + 0.25 + gap + 0.3, 50.0);
+        let via = Outline::Circle {
+            center: beside,
+            radius: 0.3,
+        };
+        let board = two_layer(vec![
+            pad("R1", "1", "SIG", middle),
+            shape(Source::Via, "F.Cu", Some("GND"), via),
+        ]);
+        line(&board, &spec(), "different-net-spacing").details.len()
+    };
+    for step in 0..200 {
+        let x = 100.0 + 0.73 * f64::from(step);
+        // What is nearer touches, and a short is for the DRC.
+        assert_eq!(findings(x, 0.004_998), 0, "{x}");
+        assert_eq!(findings(x, 0.005), 1, "{x}");
+        assert_eq!(findings(x, 0.099_998), 1, "{x}");
+        assert_eq!(findings(x, 0.1), 0, "{x}");
+    }
+}
+
+#[test]
 fn a_two_layer_one_ounce_board_uses_a_0_10_mm_track_floor() {
     let floors = floors(&two_layer(Vec::new()), &spec()).unwrap();
     assert!((floors.track_width_mm - 0.10).abs() < 1e-9);
@@ -1000,6 +1025,52 @@ fn part(reference: &str, on_back: bool) -> Footprint {
     };
     part.place.on_back = on_back;
     part
+}
+
+#[test]
+fn a_pad_for_a_wire_has_no_body_at_the_edge() {
+    let mut shapes = notched_board();
+    shapes.push(body("Q7", "F.Fab", Point::new(10.0, 28.5)));
+    let board = two_layer(shapes);
+    let status = |parts: &[Footprint]| {
+        let found = line_with(&board, parts, &spec(), "body-to-edge");
+        found.status
+    };
+    let with_pad = |layers: &[&str], drill: Option<(f64, f64)>| {
+        let pad = pcbcraft_domain::footprint::Pad {
+            number: "1".into(),
+            kind: pcbcraft_domain::footprint::PadKind::Smd,
+            shape: "rect".into(),
+            at: Point::new(0.0, 0.0),
+            turn: 0.0,
+            size: (1.0, 1.0),
+            offset: Point::new(0.0, 0.0),
+            drill,
+            corner: 0.0,
+            layers: layers.iter().map(|own| own.to_string()).collect(),
+            parts: Vec::new(),
+            net: None,
+            pin_name: None,
+            pin_type: None,
+            usage: None,
+        };
+        Footprint {
+            pads: vec![pad],
+            ..part("Q7", false)
+        }
+    };
+    let wire = with_pad(&["F.Cu", "F.Mask"], None);
+    assert_eq!(status(std::slice::from_ref(&wire)), TestStatus::Passed);
+    for soldered in [
+        with_pad(&["F.Cu", "F.Mask", "F.Paste"], None),
+        with_pad(&["*.Cu", "*.Mask"], Some((1.0, 1.0))),
+        // What has no pads at all can still be a part.
+        part("Q7", false),
+    ] {
+        assert_eq!(status(std::slice::from_ref(&soldered)), TestStatus::Failed);
+        // Another part with the same reference.
+        assert_eq!(status(&[wire.clone(), soldered]), TestStatus::Failed);
+    }
 }
 
 #[test]

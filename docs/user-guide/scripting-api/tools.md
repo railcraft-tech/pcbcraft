@@ -47,11 +47,15 @@ Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kep
 
 ## kicad_update_pcb
 
-Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `variants`, `extra`, `nets`, `oldNets`, `leftOnPads`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, `footprint: ["H3=Library:Name"]` gives another one to a part that is only on the board, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
+Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `variants`, `extra`, `nets`, `oldNets`, `leftOnPads`, `padSettings`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, and with `reset_pads: true` also without what was set on its pads on the board, `footprint: ["H3=Library:Name"]` gives another one to a part that is only on the board, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
 
 ## kicad_resolve
 
 Returns data: `ok`, `name`, `saved`, `takenBack`, and `problem`. `edits: true` with `save` saves the board as it is in KiCad, with what a person edited there, and lists that under `edits`. With `document: "schematic"` it is about the change of the schematic, and `note` says what to do in KiCad. See [kicad.md](../kicad.md#a-change-that-was-kept).
+
+## project_new
+
+Returns data: `project`, `schematic`, and `board`, the three files of the new project. It writes nothing when one of them is there already. In a folder with one project, `schematic()` and `board()` open it in the same script. See [kicad.md](../kicad.md#a-new-project).
 
 ## board_setup
 
@@ -75,7 +79,7 @@ Returns data: `provider`, `layers`, `thicknessMm`, `outerOz`, `innerOz`, `asked`
 
 ## stackup_apply
 
-Returns data: `stackup`, `board`, `changed`, `layers`, `layersBefore`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
+Returns data: `stackup`, `board`, `changed`, `layers`, `layersBefore`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `filledVias`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
 
 ## impedance_calculate
 
@@ -188,7 +192,7 @@ Returns text: the database path and counts. It writes `.pcbcraft/components.sqli
 
 ## components_show
 
-Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md).
+Returns data: one catalog card, or an array of cards, each with the moment `fetchedAt` its stock and price are of. See [parts.md](../parts.md#parts-of-the-project).
 
 ## footprint_compare
 

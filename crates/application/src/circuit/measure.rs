@@ -1,7 +1,9 @@
 //! Questions about voltages and currents over time, as a script asks them.
 
+use std::collections::BTreeMap;
+
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_domain::chart::{Chart, Level, Line, Panel, Scale};
+use pcbcraft_domain::chart::{labelled, Chart, Level, Line, Panel, Scale};
 use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -9,6 +11,33 @@ use serde_json::{json, Map, Value};
 use super::arguments::amount;
 use super::run::short;
 use crate::chart::volts_or_amperes;
+
+/// Which capacitances are only a guess, because the voltage goes beyond the points
+/// that somebody gave. One line for all that have the same last point.
+pub fn curve_notes(result: &Transient) -> Vec<String> {
+    let what = "goes beyond";
+    beyond_curves(result.beyond_the_curve(), what, "so a peak may be too low")
+}
+
+/// The same for capacitors that are past their curve at rest.
+pub(super) fn curve_notes_at_rest(beyond: Vec<(&str, f64)>) -> Vec<String> {
+    let what = "at rest is beyond";
+    beyond_curves(beyond, what, "so there may be less of it")
+}
+
+/// `beyond` are capacitors with the last voltage of their curves.
+fn beyond_curves(beyond: Vec<(&str, f64)>, what: &str, so: &str) -> Vec<String> {
+    let mut alike: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for (name, volts) in beyond {
+        let volts = labelled(volts, Unit::Volt.symbol());
+        alike.entry(volts).or_default().push(name);
+    }
+    let notes = alike.iter().map(|(volts, names)| {
+        let names = names.join(", ");
+        format!("the voltage {what} the {volts} up to which the capacitance is known: {names}. From there on it does not fall here, {so}")
+    });
+    notes.collect()
+}
 
 /// A part of the time.
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -32,11 +32,13 @@ pcbcraft parts search --supplier jlcpcb --query "red led" -p package=0805
 pcbcraft parts search --supplier jlcpcb --query "STM32F103C8T6" --limit 5
 ```
 
+**The catalog mixes typical values and limits, and does not say which one it has.** The DC resistance of one coil can be its typical one, and that of the next one its highest. The same can hold for the resistance of a MOSFET and for a saturation current. Choose candidates by the catalog, and compare them by their datasheets.
+
 The MCP tool is `parts_search`. Pass the object as `attributes` and the `-p` entries as `param`. There is no stdin on the tool.
 
 ## Parts on the schematic
 
-`pcbcraft components sync <project.kicad_pro>` writes the LCSC and PCBWay cards used by the schematic, including electrical parameters, to `.pcbcraft/components.sqlite3`. It uses the same catalog as the search. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. `pcbcraft components show C12345` prints one stored card as one JSON object. Look up a number that is not on the schematic with `parts search`. The MCP tools are `components_sync` and `components_show`.
+`pcbcraft components sync <project.kicad_pro>` writes the LCSC and PCBWay cards used by the schematic, including electrical parameters, to `.pcbcraft/components.sqlite3`. It uses the same catalog as the search. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. `pcbcraft components show C12345` prints one stored card as one JSON object. Its `stock` and `price` are of the day `fetchedAt`: never tell the user a stock from it, ask `parts search` for that. Look up a number that is not on the schematic with `parts search`. The MCP tools are `components_sync` and `components_show`.
 
 Run `pcbcraft components sync` before a test that reads catalog values. `pcbcraft tests run --group supplier` checks stock for the numbers already on the schematic. See the `pcb-automated-tests` skill.
 

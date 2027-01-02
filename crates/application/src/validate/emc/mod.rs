@@ -4,6 +4,7 @@
 
 mod board_edge;
 mod cavity;
+mod clamps;
 mod classify;
 mod clock_routing;
 mod converter_loop;
@@ -26,13 +27,14 @@ mod via_stitching;
 #[cfg(test)]
 pub(super) mod test_support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::net::roles as nets;
+use pcbcraft_domain::parts::PartRecord;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -278,7 +280,11 @@ fn evaluate(
             None => (check.default_enabled, &Value::Null),
         };
         if !enabled || skip(check.name) {
-            answers.push((check.name, skipped(check.name).into()));
+            let line = match check.default_enabled {
+                true => not_run(check.name, TestStatus::Skipped, "disabled"),
+                false => not_run(check.name, TestStatus::Off, "off by default"),
+            };
+            answers.push((check.name, line.into()));
             continue;
         }
         let answer =
@@ -370,6 +376,7 @@ impl ValidatorInterface for EMCValidator {
             design.symbols.insert(part.reference.clone(), part.symbol);
             design.values.insert(part.reference, part.value);
         }
+        design.coil_cards = coil_cards(project, ctx);
         // The board says it last: a part there may be older than the schematic.
         for part in footprints.iter() {
             if part.is_unfitted {
@@ -407,6 +414,18 @@ impl ValidatorInterface for EMCValidator {
     }
 }
 
+/// What the catalog knows of the coils. A project without cards is checked as well.
+fn coil_cards(project: &Path, ctx: &TestContext<'_>) -> HashMap<String, PartRecord> {
+    let parts = ctx.used_parts.list(project, ctx.variant);
+    let parts = parts.unwrap_or_default().into_iter();
+    let coils = parts.filter(|own| classify::prefix_is(&own.reference, &["L"]));
+    let with_card = coils.filter_map(|own| {
+        let card = ctx.cards.card(project, own.supplier, &own.part_id);
+        Some((own.reference, card.ok()??))
+    });
+    with_card.collect()
+}
+
 /// Every check reports through this: the worst finding wins, details are capped.
 fn finish(name: &str, findings: Vec<Finding>) -> Line {
     Line::from_findings(name, findings, DETAIL_CAP)
@@ -431,12 +450,12 @@ fn pass(name: &str, detail: &str) -> Line {
     Line::passed(name, vec![detail.into()])
 }
 
-fn skipped(name: &str) -> Line {
+fn not_run(name: &str, status: TestStatus, why: &str) -> Line {
     Line {
         name: name.into(),
         subtest: true,
-        status: TestStatus::Skipped,
-        details: vec!["disabled".into()],
+        status,
+        details: vec![why.into()],
         assertions: 0,
         ..Line::default()
     }
@@ -481,18 +500,14 @@ mod tests {
         let lines = run(&quiet(), &spec_only());
         assert_eq!(lines.len(), CHECKS.len());
         for found in &lines {
-            // The one has no limits, and the other no ports.
-            if ["harmonic-limits", "port-protection"].contains(&found.name.as_str()) {
-                assert_eq!(found.status, TestStatus::Skipped);
-            } else {
-                assert_eq!(
-                    found.status,
-                    TestStatus::Passed,
-                    "{} {:?}",
-                    found.name,
-                    found.details
-                );
-            }
+            let expected = match found.name.as_str() {
+                // Nobody gave it limits.
+                "harmonic-limits" => TestStatus::Off,
+                // Nobody named the ports.
+                "port-protection" => TestStatus::Skipped,
+                _ => TestStatus::Passed,
+            };
+            assert_eq!(found.status, expected, "{} {:?}", found.name, found.details);
         }
         assert_eq!(
             line(&lines, "cavity-resonance").texts()[0],
@@ -549,6 +564,11 @@ mod tests {
             }),
         );
         assert_eq!(line(&lines, "ground-plane").status, TestStatus::Skipped);
+        // `tests init type` writes down what is off anyway.
+        let harmonics = json!({ "harmonic-limits": { "enabled": false, "settings": {} } });
+        let spec = json!({ "project": "board.kicad_pro", "checks": harmonics });
+        let status = line(&run(&board, &spec), "harmonic-limits").status;
+        assert_eq!(status, TestStatus::Off);
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "ground-plane").status, TestStatus::Failed);
     }

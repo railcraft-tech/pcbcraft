@@ -720,6 +720,21 @@ impl Copper {
         measures
     }
 
+    /// How much farther away what breaks a rule with a piece would have to be.
+    /// None when that does not help, as for a pour or for the size of the piece.
+    pub fn missing(&self, piece: &Change, broken: &[Measure]) -> Vec<Option<f64>> {
+        let board = self.board();
+        let own = Candidate::of(piece);
+        let own = own.as_ref();
+        let placed = own.and_then(|(net, own)| place(board, &self.draft.rules, net, own).ok());
+        let missing = broken.iter().map(|measure| {
+            let other = &board.shapes[measure.other?];
+            let (placed, ..) = placed.as_ref()?;
+            (other.source != Source::Zone).then(|| placed.missing(board, measure))
+        });
+        missing.collect()
+    }
+
     /// The first track or via since `mark` that is joined badly to copper of
     /// its net. It can only be told when all of a connection is there.
     pub fn bad_joint_since(&self, mark: u32) -> Option<(&Change, Measure)> {

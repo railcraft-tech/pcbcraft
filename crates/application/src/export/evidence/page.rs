@@ -24,6 +24,8 @@ enum Answer {
     NoResult,
     Warning,
     Skipped,
+    /// It is off until somebody asks for it. No test of this run.
+    Off,
     InOrder,
 }
 
@@ -42,6 +44,7 @@ impl<'a> Told<'a> {
         let found_nothing = !findings.iter().any(|own| is_real(&own));
         let answer = match test.status {
             TestStatus::Skipped => Answer::Skipped,
+            TestStatus::Off => Answer::Off,
             _ if test.no_result && found_nothing => Answer::NoResult,
             TestStatus::Failed => Answer::Failed,
             TestStatus::Warning => Answer::Warning,
@@ -89,7 +92,11 @@ impl<'a> Told<'a> {
         (&one.test, &one.file) == (&other.test, &other.file)
     }
 
-    /// A skipped test, with what it says of the reason.
+    fn has_run(&self) -> bool {
+        !matches!(self.answer, Answer::Skipped | Answer::Off)
+    }
+
+    /// A test that did not run, with what it says of the reason.
     fn left_out(&self) -> String {
         let why = self
             .test
@@ -128,7 +135,7 @@ impl Evidence {
         let counts: Vec<String> = counts
             .map(|(count, what)| format!("{count} {what}"))
             .collect();
-        let mut out = plural(told.len(), "test");
+        let mut out = plural(told.len() - count(Answer::Off), "test");
         if !counts.is_empty() {
             out += &format!(": {}", counts.join(", "));
         }
@@ -163,10 +170,22 @@ impl Evidence {
         let meaning =
             "These tests found something that does not make them fail. Somebody has to judge it.";
         section(&mut out, "Warnings", meaning, &warnings(&told));
-        let skipped = told.iter().filter(|own| own.answer == Answer::Skipped);
-        let skipped: Vec<String> = skipped.map(Told::left_out).collect();
-        let meaning = "What these would find is not known here: `tests.skipped` in `pcbcraft.yaml` names them, or the file of the test turns them off. Somebody has to say why.";
-        section(&mut out, "Skipped", meaning, &skipped);
+        for (answer, title, meaning) in [
+            (
+                Answer::Skipped,
+                "Skipped",
+                "What these would find is not known here: `tests.skipped` in `pcbcraft.yaml` names them, or the file of the test turns them off. Somebody has to say why.",
+            ),
+            (
+                Answer::Off,
+                "Nobody asked for",
+                "What these would find is not known here either: they are off until the file of a test turns them on, and they do not count as tests.",
+            ),
+        ] {
+            let own = told.iter().filter(|own| own.answer == answer);
+            let own: Vec<String> = own.map(Told::left_out).collect();
+            section(&mut out, title, meaning, &own);
+        }
         out += &in_order(&told);
         section(
             &mut out,
@@ -430,7 +449,7 @@ fn in_order(told: &[Told]) -> String {
 /// Each remark once, with the tests that make it.
 fn remarks(told: &[Told]) -> Vec<String> {
     let mut all: Vec<(&str, Vec<String>)> = Vec::new();
-    for own in told.iter().filter(|own| own.answer != Answer::Skipped) {
+    for own in told.iter().filter(|own| own.has_run()) {
         for note in &own.test.notes {
             let name = title(&own.test.name);
             match all.iter_mut().find(|(text, _)| text == note) {

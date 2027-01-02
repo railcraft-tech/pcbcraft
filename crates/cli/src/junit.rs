@@ -162,7 +162,7 @@ fn case_xml(case: &Case) -> String {
             "{head}>\n      <system-out>{text}</system-out>\n    </testcase>\n",
             text = escape(&body)
         ),
-        TestStatus::Passed | TestStatus::Warning => format!("{head}/>\n"),
+        TestStatus::Passed | TestStatus::Warning | TestStatus::Off => format!("{head}/>\n"),
     }
 }
 
@@ -268,7 +268,9 @@ impl<P: TestPrinter> TestPrinter for Capture<P> {
                 cases: Vec::new(),
             });
         }
-        if let Some(suite) = self.report.suites.last_mut() {
+        // Its readers count each case as a test.
+        let is_test = line.status != TestStatus::Off;
+        if let Some(suite) = self.report.suites.last_mut().filter(|_| is_test) {
             suite.cases.push(Case {
                 name: line.name.clone(),
                 classname: line.group.clone(),

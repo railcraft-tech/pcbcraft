@@ -597,18 +597,127 @@ fn ngspice_scripts_take_a_bead_with_a_part_number() {
 /// Run with `make test-spice`.
 #[test]
 #[ignore = "needs ngspice"]
+fn ngspice_looks_at_a_plug_behind_the_fuse_and_the_clamp() {
+    let sheets = sheets_with("fuse", ["F1", "500mA"]);
+    let volts = |report: &Value| report["asBuilt"]["peakVolts"].as_f64().unwrap();
+    let behind = |report: &Value| {
+        let own = &report["asBuilt"]["behind"]["/MCU/SENSE"];
+        own.as_f64().unwrap_or_else(|| panic!("{report}"))
+    };
+    let args = ["net=+5V", "volts=5"];
+    let alone = sheets.json("hot-plug", &args);
+    assert!(alone["asBuilt"].get("behind").is_none(), "{alone}");
+
+    let more = [&args[..], &[r#"more=["F1"]"#]].concat();
+    let error = sheets.run("hot-plug", &more).unwrap_err();
+    assert!(error.contains("cold resistance"), "{error}");
+    // Nothing but a pin is behind the fuse, so it sees what the net sees.
+    let real = r#"real={"F1":{"value":"0.3Ω"}}"#;
+    let more = [&more[..], &[real]].concat();
+    let fused = sheets.json("hot-plug", &more);
+    assert!((volts(&fused) - volts(&alone)).abs() < 0.05, "{fused}");
+    assert!((behind(&fused) - volts(&fused)).abs() < 0.05, "{fused}");
+
+    // The pins of U1 stand for a clamp.
+    let clamp = r#"clamps={"U1":{"breakdown":6.4,"clamp":9.2,"clamp_at":40,"nh":2}}"#;
+    let held = sheets.json("hot-plug", &[&more[..], &[clamp]].concat());
+    assert!(volts(&held) < volts(&fused) - 0.5, "{held} {fused}");
+    assert!(volts(&held) > 6.4, "{held}");
+    let amperes = held["asBuilt"]["clampAmperes"]["U1"].as_f64().unwrap();
+    assert!((1.0..60.0).contains(&amperes), "{held}");
+
+    let error = sheets.run("hot-plug", &["net=+3V3", "volts=5", r#"more=["F1"]"#]);
+    assert!(error.unwrap_err().contains("none of the nets"));
+
+    // Nobody solders them, so they neither join nor clamp.
+    let path = sheets.dir.join("power.kicad_sch");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, not_fitted(&text, "U1")).unwrap();
+    let error = sheets.run("hot-plug", &[&more[..], &[clamp]].concat());
+    let error = error.unwrap_err();
+    assert!(error.contains("U1 is not fitted (DNP)"), "{error}");
+    let path = sheets.dir.join("mcu.kicad_sch");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, not_fitted(&text, "F1")).unwrap();
+    let error = sheets.run("hot-plug", &more).unwrap_err();
+    assert!(error.contains("F1 is not fitted (DNP)"), "{error}");
+}
+
+/// A sheet on which this part is marked as not fitted.
+fn not_fitted(sheet: &str, reference: &str) -> String {
+    let of_part = format!("(property \"Reference\" \"{reference}\"");
+    let (before, after) = sheet.split_once(&of_part).unwrap();
+    let (first, last) = before.rsplit_once("(dnp no)").unwrap();
+    format!("{first}(dnp yes){last}{of_part}{after}")
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice"]
+fn ngspice_scripts_go_through_a_transistor_to_the_converter() {
+    let sheets = sheets("through");
+    // The regulator stands for a transistor between +5V and +3V3.
+    let path = sheets.dir.join("power.kicad_sch");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("\"U1\"", "\"Q1\"")).unwrap();
+    let through = r#"through={"Q1":"50mΩ"}"#;
+    for (script, own, with_it) in [
+        (
+            "filter-damping",
+            &["coil=L1", "net=+5V", "volts=4.5", "watts=5"][..],
+            json!(["L1", "C1", "C2", "C3"]),
+        ),
+        (
+            "emi-filter",
+            &["coil=L1", "net=+5V", "hz=500kHz"],
+            json!(["L1", "C1"]),
+        ),
+    ] {
+        let alone = sheets.json(script, own);
+        let notes = alone["notes"].as_array().unwrap();
+        let note = notes.last().unwrap().as_str().unwrap();
+        assert!(note.starts_with("C2, C3 on +3V3 are behind Q1"), "{note}");
+        assert!(note.contains(r#"through={"Q1":"…"}"#), "{note}");
+        let whole = sheets.json(script, &[own, &[through]].concat());
+        assert_eq!(whole["filter"], with_it, "{whole}");
+        let notes = whole["notes"].to_string();
+        assert!(!notes.contains("behind"), "{whole}");
+        // The resistance of the transistor and 11 µF more damp it.
+        let value = |report: &Value| {
+            let own = report["marginDb"].as_f64();
+            own.unwrap_or_else(|| -report["harmonics"][0]["db"].as_f64().unwrap())
+        };
+        assert!(value(&whole) > value(&alone) + 4.0, "{alone} {whole}");
+        let wrong = sheets.run(script, &[own, &[r#"through={"C2":"1Ω"}"#]].concat());
+        assert!(wrong.unwrap_err().contains("leads on from +5V"), "{script}");
+    }
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice"]
 fn ngspice_scripts_answer() {
     let sheets = sheets("ngspice");
     let number = |value: &Value| value.as_f64().unwrap_or_else(|| panic!("{value}"));
 
     let plug = sheets.json("hot-plug", &["net=+3V3", "volts=20"]);
     let peak = |report: &Value, which: &str| number(&report[which]["peakVolts"]);
-    assert!((28.0..40.0).contains(&peak(&plug, "asBuilt")), "{plug}");
+    assert!((35.0..36.5).contains(&peak(&plug, "asBuilt")), "{plug}");
     assert!((20.0..23.0).contains(&peak(&plug, "damped")), "{plug}");
-    assert_eq!(plug["assumed"]["C2"]["value"], 11e-6);
-    let real = "real={\"C2\":{\"value\":\"4uF\",\"esr\":\"5mΩ\"}}";
-    let less = sheets.json("hot-plug", &["net=+3V3", "volts=20", real]);
-    assert!(peak(&less, "asBuilt") > peak(&plug, "asBuilt"), "{less}");
+    assert_eq!(plug["assumed"]["C2"]["value"], 22e-6);
+    let keeps = json!({ "0V": 1, "20.0V": 0.5, "40.0V": 0.25 });
+    assert_eq!(plug["assumed"]["C2"]["keeps"], keeps);
+    // With one value for every voltage the peak is too low, even with less than
+    // the curve has at the peak.
+    for farads in ["4uF", "11uF", "22uF"] {
+        let real = format!(r#"real={{"C2":{{"value":"{farads}"}}}}"#);
+        let one = sheets.json("hot-plug", &["net=+3V3", "volts=20", &real]);
+        assert!(peak(&one, "asBuilt") < peak(&plug, "asBuilt"), "{one}");
+    }
+    let real = r#"real={"C2":{"keeps":{"0V":1,"50V":0.9}}}"#;
+    let known = sheets.json("hot-plug", &["net=+3V3", "volts=20", real]);
+    assert_eq!(known["assumed"]["C2"]["value"], 22e-6);
+    assert!(peak(&known, "asBuilt") < peak(&plug, "asBuilt"), "{known}");
 
     // The picture comes beside the same answer.
     for (script, args) in [
@@ -670,6 +779,14 @@ fn ngspice_scripts_answer() {
     let args = ["coil=L1", "net=/MCU/SENSE", "hz=500kHz"];
     let filter = sheets.json("emi-filter", &args);
     assert_eq!(filter["filter"], serde_json::json!(["L1", "C1"]));
+    assert_eq!(filter["notes"], json!([]), "{filter}");
+    // The plug is on +5V, so the converter is not.
+    let turned = sheets.json("emi-filter", &["coil=L1", "net=+5V", "hz=500kHz"]);
+    let note = turned["notes"][0].as_str().unwrap_or_default();
+    assert!(
+        note.contains("J1") && note.contains("net=/MCU/SENSE"),
+        "{turned}"
+    );
     let first = number(&filter["harmonics"][0]["db"]);
     assert!((first + 41.1).abs() < 0.3, "{filter}");
     // Next to no resistance on either side: the coil and 100 nF ring at 339 kHz.
@@ -697,6 +814,16 @@ fn ngspice_scripts_answer() {
     assert_eq!(faster["ok"], true, "{faster}");
     assert_eq!(faster["guessed"], json!([]), "{faster}");
     assert!(number(&faster["dipVolts"]) < 0.03, "{faster}");
+
+    // A surge lifts a ceramic far above the supply, where it has less left than half.
+    let surge = r#"events={"surge":{"kind":"surge","level":"500V","ohms":42}}"#;
+    let half = sheets.json("port-events", &["pin=J1.1", surge]);
+    assert_eq!(half["assumed"]["C1"]["value"], 5e-6, "{half}");
+    let curve = sheets.json("port-events", &["pin=J1.1", surge, "supply=5V"]);
+    let keeps = json!({ "0V": 1, "5.0V": 0.5, "10.0V": 0.25 });
+    assert_eq!(curve["assumed"]["C1"]["keeps"], keeps, "{curve}");
+    let lifted = |report: &Value| number(&report["events"]["surge"]["volts"]["/MCU/SENSE"]["max"]);
+    assert!(lifted(&curve) > lifted(&half), "{curve} {half}");
 
     // The pins of U1 stand for a clamp at the plug, 2 nH from the ground.
     let clamp = |more: &str| {

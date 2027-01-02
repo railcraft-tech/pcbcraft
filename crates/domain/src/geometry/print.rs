@@ -7,13 +7,15 @@ use super::{
     footprint_motion, map_outline, opposite_layer, rectangle, rotate_point, stadium, BoardGeometry,
     Outline, Placement, Point, Shape, Source,
 };
-use crate::schematic::{mm, units, Align, Style};
+use crate::schematic::{mm, strokes, units, Align, Letters, Style};
 
 /// A text or a line of the board file. Of a footprint only the texts are
 /// listed, because its lines are the business of its library.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Print {
-    pub id: String,
+    /// None when the file has none, as in parts that came from a library
+    /// without ids. Nothing can change such a text, because nothing names it.
+    pub id: Option<String>,
     pub layer: String,
     /// The part whose footprint has it.
     pub part: Option<String>,
@@ -42,6 +44,10 @@ pub struct Text {
     pub down: Align,
     /// To be read from the back.
     pub is_mirrored: bool,
+    pub is_italic: bool,
+    /// Drawn in a font of the system and not in the one of KiCad, whose letters are
+    /// known.
+    pub has_other_font: bool,
     /// Drawn the other way round when it would stand on its head, as KiCad does
     /// it with the texts of footprints.
     pub stays_upright: bool,
@@ -107,6 +113,10 @@ impl BoardGeometry {
 }
 
 impl Print {
+    pub fn has_id(&self, id: &str) -> bool {
+        self.id.as_deref() == Some(id)
+    }
+
     /// The same after its part went from one place to another.
     pub fn moved(&self, from: Placement, to: Placement) -> Self {
         let layer = match from.back != to.back {
@@ -134,6 +144,33 @@ impl Print {
 impl Text {
     /// The box around the letters.
     pub fn outline(&self) -> Outline {
+        let letters = self.measured().unwrap_or_else(|| self.estimated());
+        map_outline(&letters, |point| {
+            let turned = rotate_point(point, Point::new(0.0, 0.0), -self.drawn_rotation());
+            Point::new(turned.x + self.at.x, turned.y + self.at.y)
+        })
+    }
+
+    /// The box of a text whose letters are known, around its anchor.
+    fn measured(&self) -> Option<Outline> {
+        if self.has_other_font {
+            return None;
+        }
+        let pen = self.stroke.unwrap_or(self.height / 8.0);
+        let letters = Letters {
+            width: self.width,
+            height: self.height,
+            pen,
+            is_italic: self.is_italic,
+        };
+        let [left, right, top, bottom] = strokes(&self.words, letters, self.across, self.down)?;
+        let side = if self.is_mirrored { -1.0 } else { 1.0 };
+        let middle = Point::new((left + right) / 2.0 * side, (top + bottom) / 2.0);
+        Some(rectangle(middle, right - left + pen, bottom - top + pen))
+    }
+
+    /// The box of any other text. It is somewhat too wide.
+    fn estimated(&self) -> Outline {
         let style = Style {
             size: units(self.height),
             ..Style::aligned(self.across, self.down)
@@ -149,15 +186,16 @@ impl Text {
             (mm(ink.min.x + ink.max.x) / 2.0 + self.height * 0.1) * across,
             mm(ink.min.y + ink.max.y) / 2.0 + self.height / 21.0,
         );
-        let letters = rectangle(
+        let lean = if self.is_italic {
+            self.height / 4.0
+        } else {
+            0.0
+        };
+        rectangle(
             middle,
-            mm(ink.max.x - ink.min.x) * across.abs() + pen,
+            mm(ink.max.x - ink.min.x) * across.abs() + pen + lean,
             mm(ink.max.y - ink.min.y) + pen,
-        );
-        map_outline(&letters, |point| {
-            let turned = rotate_point(point, Point::new(0.0, 0.0), -self.drawn_rotation());
-            Point::new(turned.x + self.at.x, turned.y + self.at.y)
-        })
+        )
     }
 
     fn drawn_rotation(&self) -> f64 {
@@ -295,6 +333,8 @@ mod tests {
             across: Align::Centre,
             down: Align::Centre,
             is_mirrored: false,
+            is_italic: false,
+            has_other_font: false,
             stays_upright: true,
             is_hidden: false,
         }
@@ -302,7 +342,7 @@ mod tests {
 
     fn print(layer: &str) -> Print {
         Print {
-            id: "t".into(),
+            id: Some("t".into()),
             layer: layer.into(),
             part: Some("R1".into()),
             locked: false,
@@ -346,9 +386,34 @@ mod tests {
         };
         let own = outline_window(&middle.outline());
         assert!((own.x_min + own.x_max - 24.0).abs() < 1e-4, "{own:?}");
-        assert!((0.86..1.1).contains(&(own.x_max - 12.0)), "{own:?}");
-        assert!((0.507..0.53).contains(&(own.y_max - 10.0)), "{own:?}");
-        assert!((0.593..0.62).contains(&(10.0 - own.y_min)), "{own:?}");
+        assert!((own.x_max - 12.86).abs() < 1e-3, "{own:?}");
+        assert!((own.y_max - 10.507).abs() < 1e-3, "{own:?}");
+        assert!((own.y_min - 9.407).abs() < 1e-3, "{own:?}");
+        // Italic letters lean to the right: KiCad draws the upper end of the last one
+        // 0.119 mm further there, and the feet of the first 0.006 mm further left.
+        let italic = Text {
+            is_italic: true,
+            ..middle.clone()
+        };
+        let lean = outline_window(&italic.outline());
+        assert!((lean.x_max - own.x_max - 0.119).abs() < 1e-3, "{lean:?}");
+        assert!((own.x_min - lean.x_min - 0.006).abs() < 1e-3, "{lean:?}");
+        let back = Text {
+            is_mirrored: true,
+            ..italic.clone()
+        };
+        let back = outline_window(&back.outline());
+        assert!((back.x_min + lean.x_max - 24.0).abs() < 1e-6, "{back:?}");
+        // Nobody knows the letters of another font.
+        let other = Text {
+            has_other_font: true,
+            ..middle.clone()
+        };
+        assert!(outline_window(&other.outline()).width() > own.width());
+        // With a letter that nobody measured the box has room to spare.
+        let words = "HH\u{e9}".into();
+        let other = outline_window(&Text { words, ..middle }.outline());
+        assert!(other.y_max > own.y_max && other.width() > own.width());
     }
 
     #[test]
@@ -396,7 +461,9 @@ mod tests {
             outline_window(&narrow.outline()),
             outline_window(&large.outline()),
         );
-        assert!(large.x_max - large.x_min > 1.9 * (small.x_max - small.x_min));
+        // The pen stays as thick as it was.
+        let letters = |own: Window| own.width() - 0.15;
+        assert!((letters(large) - 2.0 * letters(small)).abs() < 1e-9);
     }
 
     #[test]

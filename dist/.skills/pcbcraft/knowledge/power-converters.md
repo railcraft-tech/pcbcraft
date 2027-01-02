@@ -29,7 +29,7 @@ Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 k
 
 1. ΔI 0.6 A gives L = 3.3 · 8.7 / (0.6 · 500k · 12) = 8 µH. With 6.8 µH: ΔI = 0.70 A, peak 2.35 A. The chip limits at 3.5 A, so take a saturation current of 4 A.
 2. Input: two 10 µF 1206 25 V have 7 µF left at 12 V. Ripple 2 · 0.275 · 0.725 / (7 µF · 500k) = 0.11 V. Acceptable; two 1210 halve it. RMS current 0.9 A, shared.
-3. Output: two 22 µF 1206 have 35 µF left at 3.3 V. Ripple 0.7 / (8 · 500k · 35 µF) = 5 mV. A load step of 1 A dips by 1 / (2π · 50k · 35 µF) = 90 mV, 3 %. When that is too much, add output capacitance if the datasheet allows it.
+3. Output: two 22 µF 1206 have 35 µF left at 3.3 V. Ripple 0.7 / (8 · 500k · 35 µF) = 5 mV. A load step of 1 A dips by 1 / (2π · 50k · 35 µF) = 90 mV, 3 %. Too much? More output capacitance, if the datasheet allows it.
 4. Loss with 100/60 mΩ switches and a 30 mΩ inductor: 0.28 + 0.12 + 0.06 (switching) = 0.5 W, about 93 %. At 45 °C/W the chip is 15 °C warmer than the board air.
 
 ## Sizing: boost
@@ -38,8 +38,9 @@ Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 k
 - **The switch carries more than the load:** I_peak = IOUT / (1 − D) + ΔI/2. 3 V to 12 V at 0.5 A is a peak near 3 A. A "3 A boost" gives 3 A in the switch, not at the output.
 - L = VIN · (VOUT − VIN) / (ΔI · f · VOUT), ΔI 20 to 40 % of the *input* current.
 - **The output capacitor takes the pulsed current** here: C ≥ IOUT · D / (f · ΔV), under bias. The buck formula gives far too little.
-- Highest step-up in practice about 5 to 6 times. D above 0.85 meets the maximum duty cycle, and the losses grow quickly.
-- A boost cannot be made fast: with a load step the output first falls, because the inductor charges longer. Give it more output capacitance than a buck, not a faster control loop.
+- Highest step-up in practice about 5 to 6 times. Above D = 0.85 losses grow quickly, and the duty cycle meets its limit.
+- A boost cannot be made fast: with a load step the output first falls, because the inductor charges longer. It needs more output capacitance than a buck.
+- **Another coil or output capacitor than in the datasheet can make it oscillate** (peak current mode). Compare L · IOUT / (VOUT · VIN · C) of both circuits, at the highest load, the lowest VIN, and the C left at VOUT. Higher is less phase margin: take the smaller coil, or more capacitance within what the datasheet allows. Then measure a load step.
 - No short-circuit protection of the output unless the chip has an extra switch. Load disconnected when off only with such a chip.
 
 *Example: Li-ion 3.0 V to 5 V, 1 A, 1 MHz.* D = 1 − 3 · 0.9 / 5 = 0.46. Input current 5 / (3 · 0.9) = 1.85 A. L 2.2 µH: ΔI 0.55 A, peak 2.1 A, so a chip with a switch limit of 3 A or more. Output for 30 mV ripple: 1 · 0.46 / (1 MHz · 0.03) = 15 µF *left at 5 V*: three 10 µF 0805 25 V, or one 22 µF 1206 plus one 10 µF.
@@ -47,11 +48,11 @@ Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 k
 ## Feedback, frequency, start
 
 - Divider current at least 100 times the input current of FB; total resistance 50 to 200 kΩ. Higher saves microamperes and picks up noise. Calculate VOUT with the tolerance of reference and resistors.
-- Higher frequency: smaller parts, more loss, more emission. 400 kHz to 1 MHz is a good middle. Keep away from bands that the product receives.
+- Higher frequency: smaller parts, more loss, more emission. 400 kHz to 1 MHz is a good middle. Keep away from bands the product receives.
 - Light load: pulse skipping saves current and makes low-frequency ripple. For an ADC, audio, or radio, choose forced PWM when the chip has it.
 - *Example:* reference 0.8 V, 31.6 kΩ above 10 kΩ gives 3.33 V. With 1 % reference and 1 % resistors: 3.25 to 3.41 V.
-- **Enable from a divider:** an exact starting voltage with hysteresis. With a weak source this prevents endless restarting. *Example:* enable at 1.2 V, off at 1.1 V, 130 kΩ above 20 kΩ: on at 9.0 V, off at 8.25 V. More hysteresis with a resistor from the output or power-good to the enable pin.
-- A capacitor of 10 to 47 pF across the upper divider resistor makes the response faster. Only when the datasheet shows it.
+- **Enable from a divider:** an exact starting voltage with hysteresis. It prevents endless restarting from a weak source. *Example:* enable at 1.2 V, off at 1.1 V, 130 kΩ above 20 kΩ: on at 9.0 V, off at 8.25 V. More hysteresis with a resistor from the output or power-good to the enable pin.
+- 10 to 47 pF across the upper divider resistor makes the response faster, when the datasheet shows it.
 - Soft start long enough that C · V / t plus the load stays below the current limit.
 
 ## The hot loop
@@ -65,7 +66,7 @@ Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 k
 | Four-switch buck-boost | Both | Input *and* output |
 | Inverting buck-boost | Input capacitor → switch → diode → output capacitor | Between VIN and −VOUT, both |
 
-The other capacitor of a buck or boost sees a triangle, not steps. It may be some millimetres further away. **The most common review mistake is to judge a boost by its input capacitor.**
+The other capacitor of a buck or boost sees a triangle, not steps, and may be some millimetres away. **The most common review mistake is to judge a boost by its input capacitor.**
 
 A capacitor under the chip on the back is allowed when that loop, vias included, is shorter.
 
@@ -83,9 +84,9 @@ In this order. **Start values** for chips up to about 5 A:
 
 Ground: layer 2 whole under everything. Vias at the ground pad of each capacitor and in the exposed pad. The top ground of the hot loop is joined to the general pour by vias, not by a wide area through which its current can flow away. When the datasheet draws AGND separately, follow it, joined at one point.
 
-**Inductor:** no copper on the *top* layer under an unshielded one. Ground on layer 2 stays. Turn it so that the end connected to the switch node is the winding start, marked with a dot, when it has one.
+**Inductor:** no copper on the *top* layer under an unshielded one. Ground on layer 2 stays. A dot marks the start of the winding: turn it to the switch node.
 
-**Two layers:** the same, with the loop on top and the whole bottom as ground in this area. No other track may cut it. Add many vias. Works up to about 2 A; above that four layers.
+**Two layers:** the same, with the loop on top and the whole bottom as uncut ground in this area, and many vias. Up to about 2 A; above that four layers.
 
 ## Ringing and snubber
 
@@ -109,7 +110,7 @@ First make the loop smaller. A bootstrap resistor of 2 to 10 Ω slows the rising
 
 ## Reading the datasheet
 
-What to take from it before the layout, in this order:
+Before the layout, in this order:
 
 1. The **typical application** nearest to your voltages, with its table of L, C, and resistor values.
 2. **Current limit**, minimum and maximum. The inductor stands the maximum, the load gets the minimum.
@@ -121,12 +122,12 @@ What to take from it before the layout, in this order:
 
 ## Modules and ready converters
 
-A module with a built-in inductor costs more and saves the hot loop, the choice of inductor, and most of the layout risk. Take one for small quantities, for a first radio product, and when nobody can measure the switch node. It still needs its input and output capacitors at the pins and copper for the heat, and its shielding is not perfect: the distance to the antenna stays.
+A module with a built-in inductor costs more and saves the hot loop, the choice of inductor, and most of the layout risk. Take one for small quantities, a first radio product, or when nobody can measure the switch node. It still needs its capacitors at the pins, copper for the heat, and the distance to the antenna: its shielding is not perfect.
 
 ## Several rails
 
-- Power-good of one enables the next when an order is needed. FPGA, processors, and some radios do need it.
-- Each converter gets its own branch from the input, with its own capacitor. Do not lead one through the pads of the other.
+- Where the order matters (FPGA, processors, some radios), power-good of one enables the next.
+- Each converter gets its own branch from the input, with its own capacitor, not through the pads of another.
 - Different switching frequencies beat against each other. Synchronise them or keep them well apart.
 - Add test points at VOUT and power-good and a 0 Ω link or solder bridge in each rail for the first start.
 

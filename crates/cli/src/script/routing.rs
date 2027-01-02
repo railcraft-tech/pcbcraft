@@ -91,6 +91,17 @@ impl RouteArgs {
         })
     }
 
+    /// For the ways from a part to its nets, which are known.
+    pub fn for_ways(self) -> anyhow::Result<RouteOptions> {
+        let is_known =
+            self.net.is_some() || self.nets.is_some() || self.from.is_some() || self.to.is_some();
+        anyhow::ensure!(
+            !is_known && self.push.is_none() && self.time.is_none(),
+            "reach takes the keys of route without net, nets, from, to, push, and time"
+        );
+        self.options(false)
+    }
+
     fn options(self, push: bool) -> anyhow::Result<RouteOptions> {
         let end = |end: Option<Value>| end.as_ref().map(route_end).transpose();
         Ok(RouteOptions {

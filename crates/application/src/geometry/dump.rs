@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
-    Outline, PathOutline, Point, Shape, Source, Window,
+    clip_outline, format_points, occupied_window, sample_outline, union_window, whole_nm,
+    BoardGeometry, Curve, GeometryError, Outline, PathOutline, Piece, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Map, Value};
 
+use super::draft::point_json;
 use super::shapes::{pad_rows, window_json};
 
 #[derive(Debug, Clone)]
@@ -34,7 +35,7 @@ impl Default for DumpOptions {
 
 /// Output is rounded to a nanometre, which hides float noise like 59.70000000022958.
 pub fn round_mm(value: f64) -> f64 {
-    let rounded = (value * 1e6).round() / 1e6;
+    let rounded = whole_nm(value);
     if rounded == 0.0 {
         0.0
     } else {
@@ -273,6 +274,23 @@ pub(super) fn outline_json(
     Ok(value)
 }
 
+/// The lines and arcs of a closed outline, like the `segments` of
+/// [`outline_json`], and each says where it begins.
+pub fn segments_json(pieces: &[Piece]) -> Value {
+    let pieces = pieces.iter().map(|piece| {
+        let mut value = json!({
+            "kind": if piece.mid.is_some() { "arc" } else { "line" },
+            "from": point_json(piece.from),
+            "to": point_json(piece.to),
+        });
+        if let Some(mid) = piece.mid {
+            value["mid"] = point_json(mid);
+        }
+        value
+    });
+    pieces.collect()
+}
+
 /// The outline that [`outline_json`] printed: `circle` or `filled`. `points`
 /// is ignored, because the segments are exact.
 pub fn outline_from_json(value: &Value) -> Result<Outline, GeometryError> {
@@ -338,7 +356,8 @@ pub fn point_from_json(value: &Value) -> Result<Point, GeometryError> {
     }
 }
 
-/// Shapes that belong to one footprint, with a window around their occupied outlines.
+/// Shapes that belong to one footprint, with a window around the part: its pads,
+/// its courtyard, and what is drawn of it.
 pub fn symbol_view<'a>(
     board: &'a BoardGeometry,
     reference: &str,
@@ -348,12 +367,14 @@ pub fn symbol_view<'a>(
         .iter()
         .filter(|shape| shape.reference.as_deref() == Some(reference))
         .collect();
-    // A rule area reaches far beyond the part it belongs to.
-    let mut body = shapes.clone();
-    body.retain(|shape| shape.source != Source::Keepout);
-    let window = pcbcraft_domain::geometry::occupied_window(&body)
-        .ok_or_else(|| board.no_symbol(reference))?;
-    Ok((window, shapes))
+    // A rule area reaches far beyond the part it belongs to, and a text is as
+    // long as its words.
+    let is_of_part =
+        |shape: &&&Shape| shape.source != Source::Keepout && shape.text_height_mm.is_none();
+    let part: Vec<&Shape> = shapes.iter().filter(is_of_part).copied().collect();
+    // A footprint can be nothing but a text.
+    let window = occupied_window(&part).or_else(|| occupied_window(&shapes));
+    Ok((window.ok_or_else(|| board.no_symbol(reference))?, shapes))
 }
 
 /// One footprint: where it is, how it is turned, which face, its courtyard
@@ -393,7 +414,7 @@ pub fn find_symbol(
         .copied()
         .filter(|shape| shape.source == Source::Courtyard)
         .collect();
-    if let Some(courtyard) = pcbcraft_domain::geometry::occupied_window(&yard) {
+    if let Some(courtyard) = occupied_window(&yard) {
         object.insert("courtyard".into(), window_json(courtyard));
     }
     object.insert(
@@ -826,6 +847,28 @@ mod tests {
         assert_eq!(pads[0]["ref"], "J1");
         let err = find_symbol(&board, "j1", false).unwrap_err();
         assert_eq!(err.to_string(), "no footprint 'j1'; did you mean 'J1'?");
+    }
+
+    #[test]
+    fn the_window_of_a_part_is_not_as_wide_as_its_texts() {
+        let mut board = track_board();
+        let drawn = |height: Option<f64>, width: f64| {
+            let center = Point::new(5.0, 0.0);
+            let outline = pcbcraft_domain::geometry::rectangle(center, width, 1.0);
+            let mut shape = Shape::area(Source::Graphic, "F.SilkS", outline);
+            shape.reference = Some("J1".into());
+            shape.text_height_mm = height;
+            shape
+        };
+        let width = |board: &BoardGeometry| {
+            let window = &find_symbol(board, "J1", false).unwrap()["window"];
+            window["xMax"].as_f64().unwrap() - window["xMin"].as_f64().unwrap()
+        };
+        board.shapes.push(drawn(Some(1.0), 20.0));
+        // There is nothing else to measure.
+        assert_eq!(width(&board), 20.0);
+        board.shapes.push(drawn(None, 4.0));
+        assert_eq!(width(&board), 4.0);
     }
 
     #[test]

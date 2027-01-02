@@ -9,8 +9,8 @@ use std::sync::Arc;
 use pcbcraft_application::geometry::{
     board_outline, board_summary, centre_json, distance_json, escape_pad, escape_part, find_pad,
     find_symbol, nearest_json, net_pads, outline_map, point_from_json, point_json, round_mm,
-    select_shapes, shape_map, window_json, DraftPicture, EscapeOptions, NearestOptions, Refilled,
-    ShapeFilter,
+    segments_json, select_shapes, shape_map, window_json, DraftPicture, EscapeOptions,
+    NearestOptions, Refilled, ShapeFilter,
 };
 use pcbcraft_application::ports::DraftFindings;
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
@@ -261,18 +261,30 @@ fn register_shape(registrar: &mut Registrar) {
     });
     registrar.getter("Shape", "id", |shape: &mut Shape| {
         let copper = shape.copper().map(|item| &item.id);
-        let print = || Some(&shape.board.print_with(shape.index)?.id);
+        let print = || shape.board.print_with(shape.index)?.id.as_ref();
         let id = copper.or_else(print);
         id.map_or(Dynamic::UNIT, |id| id.clone().into())
     });
     registrar.getter("Shape", "ends", |shape: &mut Shape| -> Fallible<Dynamic> {
-        match shape.copper() {
-            Some(item) if shape.get().source == domain::Source::Track => {
-                dynamic("Shape.ends", json!(item.ends.map(point_json)))
-            }
-            _ => Ok(Dynamic::UNIT),
+        let own = shape.get();
+        let is_track = own.source == domain::Source::Track;
+        // What the board file says is exact. What a draft adds has only its shape.
+        let saved = shape.copper().filter(|_| is_track).map(|item| item.ends);
+        match saved.or_else(|| own.line_ends()) {
+            Some(ends) => dynamic("Shape.ends", json!(ends.map(point_json))),
+            None => Ok(Dynamic::UNIT),
         }
     });
+    registrar.getter(
+        "Shape",
+        "segments",
+        |shape: &mut Shape| -> Fallible<Dynamic> {
+            match shape.get().edge_pieces() {
+                Some(pieces) => dynamic("Shape.segments", segments_json(&pieces)),
+                None => Ok(Dynamic::UNIT),
+            }
+        },
+    );
     registrar.getter("Shape", "width", |shape: &mut Shape| {
         shape
             .get()

@@ -15,7 +15,10 @@ use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_application::ports::SheetFile;
-use pcbcraft_domain::schematic::{Difference, Identified, LibSymbol, Schematic, Sheet, Symbol};
+use pcbcraft_domain::schematic::{
+    paper_size, Difference, Identified, LibSymbol, Schematic, Sheet, Symbol,
+};
+use uuid::Uuid;
 
 use crate::form::Form;
 use crate::layout::laid_out;
@@ -24,6 +27,17 @@ use crate::net::{parse_sexp, project_name};
 use crate::schematic::lib_symbol;
 pub(crate) use sheet::KICAD_10;
 use sheet::{Around, SheetText};
+
+/// The file of a schematic with nothing on it. KiCad 11 reads the format of KiCad
+/// 10 too.
+pub(crate) fn empty_schematic() -> Result<String> {
+    let sheet = Sheet {
+        id: Uuid::new_v4().to_string(),
+        paper: paper_size("A4", false).context("there is no such paper")?,
+        ..Sheet::default()
+    };
+    Ok(SheetText::empty(&sheet, KICAD_10)?.text)
+}
 
 /// The definition of a symbol as a sheet keeps it.
 pub(super) struct Definition(String);

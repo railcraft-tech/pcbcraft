@@ -386,7 +386,7 @@ fn comes_back_whole(board: &BoardGeometry, name: &str) -> bool {
 
 /// The text with this id.
 fn text_of<'a>(board: &'a BoardGeometry, id: &str) -> &'a Text {
-    let print = board.prints.iter().find(|print| print.id == id);
+    let print = board.prints.iter().find(|print| print.has_id(id));
     let print = print.unwrap_or_else(|| panic!("no text {id}"));
     print.text.as_ref().unwrap()
 }
@@ -405,6 +405,8 @@ fn new_prints() -> Vec<(String, NewPrint)> {
             across,
             down: Align::Centre,
             is_mirrored: layer.starts_with("B."),
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         };
@@ -451,7 +453,7 @@ fn texts_and_lines_are_as_asked_for_and_come_back() {
     assert_eq!(wrong, NOTHING);
     let base = parse_board(&printed).unwrap();
     for (id, print) in &new {
-        let there = base.prints.iter().find(|own| own.id == *id).unwrap();
+        let there = base.prints.iter().find(|own| own.has_id(id)).unwrap();
         assert_eq!(there.layer, print.layer());
         match print {
             NewPrint::Text { text, .. } => {
@@ -481,7 +483,7 @@ fn texts_and_lines_are_as_asked_for_and_come_back() {
                 // Only the fields of a part can be hidden.
                 is_hidden: own.field.as_ref().map(|_| !own.is_hidden),
             };
-            (print.id.clone(), look)
+            (print.id.clone().expect("KiCad gives every text one"), look)
         })
         .collect();
     println!("{} texts", looks.len());
@@ -496,7 +498,7 @@ fn texts_and_lines_are_as_asked_for_and_come_back() {
     let owners = owners.filter(|part| comes_back_whole(&base, &part.reference));
     let owners = owners.map(|part| part.id);
     let alone = base.prints.iter().filter(|print| print.part.is_none());
-    let alone = alone.map(|print| print.id.clone());
+    let alone = alone.filter_map(|print| print.id.clone());
     let alone = alone.filter(|id| looks.iter().any(|(own, _)| own == id));
     let mut owners: Vec<String> = owners.chain(alone).collect();
     // The new ones last.
@@ -557,7 +559,7 @@ fn a_part_moves_together_with_its_text_that_changes() {
             let is_moved = |(name, _): &(String, Motion)| print.part.as_ref() == Some(name);
             field == Some("Reference") && moves.iter().any(is_moved)
         });
-        let names: Vec<String> = names.map(|print| print.id.clone()).collect();
+        let names: Vec<String> = names.filter_map(|print| print.id.clone()).collect();
         assert_eq!(names.len(), moves.len());
         for id in &names {
             let at = text_of(&moved, id).at;

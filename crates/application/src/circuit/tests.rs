@@ -111,6 +111,26 @@ fn wrong_arguments_say_what_is_right() {
             "no key 'ers'; known: 'esl', 'esr'",
         ),
         (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "keeps": 30}),
+            "above 0 and up to 1",
+        ),
+        (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "keeps": {"0V": 1}}),
+            "two or more",
+        ),
+        (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "keeps": {"0V": 1, "1uF": 0.2}}),
+            "'1uF' is not a value",
+        ),
+        (
+            PartKind::Bead,
+            json!({"value": "600R", "keeps": {"0V": 1, "22V": 0.2}}),
+            "only a capacitor",
+        ),
+        (
             PartKind::Voltage,
             json!({"at": 1}),
             "needs one of value, step, points, pulse",
@@ -253,6 +273,76 @@ fn a_change_keeps_what_it_does_not_name() {
 }
 
 #[test]
+fn a_part_keeps_one_share_or_a_capacitor_one_for_each_voltage() {
+    let with = |kind, value| {
+        let mut circuit = Circuit::empty(None).unwrap();
+        add(&mut circuit, kind, "X", ["A", "GND"], value);
+        add(
+            &mut circuit,
+            PartKind::Resistor,
+            "R",
+            ["A", "GND"],
+            json!(1),
+        );
+        circuit.netlist(&over_time(json!({"time": 1}))).unwrap()
+    };
+    let share = with(PartKind::Capacitor, json!({"value": "10uF", "keeps": 0.3}));
+    assert!(share.contains("c1 m1 0 3e-6\n"), "{share}");
+    let share = with(PartKind::Bead, json!({"value": "600R", "keeps": 0.15}));
+    assert!(share.contains("rp1 m1 0 9e1\n"), "{share}");
+    // In the order of the voltages, in which the keys of a map are not.
+    let keeps = json!({"100V": 0.1, "0V": 1, "22V": 0.2});
+    let curve = with(PartKind::Capacitor, json!({"value": "1uF", "keeps": keeps}));
+    for wanted in [
+        "b1 m1 0 V = abs(v(w1)) < ",
+        "sgn(v(w1)) * (2.2e1 + 2 * ",
+        "sgn(v(w1)) * (1e2 + ",
+        "c1 w1 0 1e-6\nf1 0 w1 vi1 1\n",
+    ] {
+        assert!(curve.contains(wanted), "{wanted}\n{curve}");
+    }
+}
+
+#[test]
+fn an_answer_over_frequency_names_a_capacitor_without_a_voltage() {
+    let mut circuit = Circuit::empty(None).unwrap();
+    add(
+        &mut circuit,
+        PartKind::Voltage,
+        "V1",
+        ["IN", "GND"],
+        json!(24),
+    );
+    let keeps = json!({"value": "10uF", "keeps": {"0V": 1, "24V": 0.2}});
+    for (name, nets) in [("C1", ["IN", "GND"]), ("C2", ["IN", "OUT"])] {
+        add(&mut circuit, PartKind::Capacitor, name, nets, keeps.clone());
+    }
+    add(
+        &mut circuit,
+        PartKind::Resistor,
+        "R1",
+        ["OUT", "GND"],
+        json!(5),
+    );
+    let at_rest = |out: f64| {
+        let simulator = Simulator::new(&["v(n1)", "v(n3)"], &[&[24.0], &[out]], &[]);
+        let notes = circuit.bias_notes(&simulator, LIMIT).unwrap();
+        assert!(simulator.asked.borrow().contains("\n.op\n"));
+        notes
+    };
+    assert!(at_rest(0.0).is_empty());
+    assert_eq!(
+        at_rest(24.0),
+        ["no voltage across it at rest, so all of its capacitance: C2"]
+    );
+    // C1 has 24 V, and C2 30 V.
+    assert_eq!(
+        at_rest(-6.0),
+        ["the voltage at rest is beyond the 24 V up to which the capacitance is known: C2. From there on it does not fall here, so there may be less of it"]
+    );
+}
+
+#[test]
 fn a_message_of_the_simulator_names_the_net() {
     let mut circuit = Circuit::empty(None).unwrap();
     add(
@@ -373,32 +463,69 @@ fn parts_come_from_the_schematic() {
     assert!(format!("{err:#}").contains("no part 'C77'"));
 }
 
-#[test]
-fn a_bead_with_a_part_number_takes_its_value_from_who_knows_it() {
+/// A part with a pin on `VBUS` and one on `VIN`, and what somebody knows of it.
+fn told(reference: &str, value: &str, pins: [&str; 2], known: Value) -> anyhow::Result<Circuit> {
     use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
-    let pin = |number: &str| Pin {
-        reference: "FB1".into(),
-        number: number.into(),
-        name: String::new(),
+    let pin = |index: usize| Pin {
+        reference: reference.into(),
+        number: (index + 1).to_string(),
+        name: pins[index].into(),
     };
     let graph = NetGraph {
         nets: vec![
-            copper_net("VBUS", vec![pin("1")], vec![]),
-            copper_net("VIN", vec![pin("2")], vec![]),
+            copper_net("VBUS", vec![pin(0)], vec![]),
+            copper_net("VIN", vec![pin(1)], vec![]),
         ],
         components: vec![Component {
-            reference: "FB1".into(),
-            value: "BLM18AG601SN1D".into(),
+            reference: reference.into(),
+            value: value.into(),
             in_bom: true,
             in_pos_files: true,
             ..Component::default()
         }],
         ..NetGraph::default()
     };
-    let taken = |known: Value| {
-        let known = Known::from([("FB1".into(), map(known))]);
-        Circuit::from_graph(&graph, &known, None)
+    let known = Known::from([(reference.into(), map(known))]);
+    Circuit::from_graph(&graph, &known, None)
+}
+
+#[test]
+fn a_fuse_is_its_cold_resistance_when_somebody_says_it() {
+    let fuse = told("F1", "500mA", ["~", "~"], json!({ "value": "0.3Ω" })).unwrap();
+    let row = json!({
+        "name": "F1", "kind": "resistor", "value": "0.3Ω", "nets": ["VBUS", "VIN"]
+    });
+    assert_eq!(fuse.parts(), json!([row]));
+    let gaps = fuse.gaps().join("\n");
+    assert!(gaps.contains("neither gets warm nor opens: F1"), "{gaps}");
+    let err = format!(
+        "{:#}",
+        told("F1", "500mA", ["~", "~"], json!({})).unwrap_err()
+    );
+    assert!(err.contains("cold resistance by the datasheet"), "{err}");
+}
+
+#[test]
+fn a_diode_is_taken_by_its_reference_when_its_pins_say_which_way_it_conducts() {
+    let forward = || json!({ "forward": "0.5V", "at": "1A" });
+    let nets = |pins, known| {
+        let own = told("D1", "SS34", pins, known).unwrap().parts();
+        own[0]["nets"].clone()
     };
+    assert_eq!(nets(["K", "A"], forward()), json!(["VIN", "VBUS"]));
+    assert_eq!(nets(["A", "K"], forward()), json!(["VBUS", "VIN"]));
+    let clamp = json!({ "breakdown": "26V", "both_ways": true });
+    assert_eq!(nets(["A1", "A2"], clamp), json!(["VBUS", "VIN"]));
+    let error = |pins, known| format!("{:#}", told("D1", "SS34", pins, known).unwrap_err());
+    let err = error(["1", "2"], forward());
+    assert!(err.contains("which one is the anode"), "{err}");
+    let err = error(["K", "A"], json!({}));
+    assert!(err.contains("forward and at"), "{err}");
+}
+
+#[test]
+fn a_bead_with_a_part_number_takes_its_value_from_who_knows_it() {
+    let taken = |known: Value| told("FB1", "BLM18AG601SN1D", ["", ""], known);
     let bead = taken(json!({ "value": "600R", "resistance": "0.4Ω" })).unwrap();
     let row = json!({
         "name": "FB1", "kind": "bead", "value": "600R", "resistance": "0.4Ω", "nets": ["VBUS", "VIN"]

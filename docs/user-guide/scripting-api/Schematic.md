@@ -171,11 +171,11 @@ img
 
 ### .circuit(references, args)
 
-A [`Circuit`](Circuit.md) from resistors, capacitors, inductors, and ferrite beads, with their nets and the values that the sheets have: `s.circuit(["C1", "C2", "L1"])`. The value may be followed by more, as in `10uF 50V`. A part that is not fitted is left out. Of a chip, a diode, a transistor, or a connector pcbcraft does not know what it does, so describe that on its nets with the methods of the circuit. 
+A [`Circuit`](Circuit.md) from resistors, capacitors, inductors, and ferrite beads, with their nets and the values that the sheets have: `s.circuit(["C1", "C2", "L1"])`. The value may be followed by more, as in `10uF 50V`. A part that is not fitted is left out. A fuse and a diode can be taken when `real` [says what they do](Circuit.md#a-fuse-and-a-diode-of-the-schematic). Of a chip, a transistor, or a connector pcbcraft does not know it, so describe that on its nets with the methods of the circuit.
 | Argument | Meaning |
 |---|---|
 | `ground` | Another ground than `GND`, such as `"GND_ISO"` |
-| `real` | What parts are in use, by reference, with the keys that they have in a [`Circuit`](Circuit.md#parts): `#{ C1: #{ value: "4uF", esr: "4mΩ" } }`. A bead whose value is a part number needs it: `#{ FB1: #{ value: "600R", resistance: "0.4Ω" } }` |
+| `real` | What parts are in use, by reference, with the keys that they have in a [`Circuit`](Circuit.md#parts): `#{ C1: #{ keeps: 0.4, esr: "4mΩ" } }`. A bead whose value is a part number needs it: `#{ FB1: #{ value: "600R", resistance: "0.4Ω" } }` |
 
 ## Changing it
 

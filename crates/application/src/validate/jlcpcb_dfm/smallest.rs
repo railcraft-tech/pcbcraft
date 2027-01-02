@@ -7,7 +7,7 @@ use pcbcraft_domain::geometry::{
 
 use super::copper::{outer_edge, Copper};
 use super::holes::{annular, castellated, holes, owns_hole, Hole, Owners};
-use super::{CONTACT, SEARCH};
+use super::{is_contact, SEARCH};
 
 /// The smallest thing on a board that one rule limits.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,7 +37,7 @@ pub fn smallest(board: &BoardGeometry, rule: &str) -> Smallest {
         "min_copper_edge_clearance" => least(edge_gaps(board, &holes)),
         "min_clearance" => {
             let gaps = Copper::new(board).hits().into_iter();
-            let gaps = gaps.filter(|hit| !hit.same_net && hit.distance >= CONTACT);
+            let gaps = gaps.filter(|hit| !hit.same_net && !is_contact(hit.distance));
             least(gaps.map(|hit| (hit.distance, hit.at)))
         }
         _ => return Smallest::NotMeasured,

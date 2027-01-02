@@ -12,8 +12,7 @@ pub struct Finding {
     /// `None` is the status of the line the finding is on.
     #[serde(skip)]
     pub status: Option<TestStatus>,
-    /// Set when nothing was measured. Such a finding is never a known one,
-    /// because nobody knows what the test would have found.
+    /// Set when nothing was measured.
     #[serde(skip)]
     pub no_result: Option<NoResult>,
     #[serde(rename = "message")]
@@ -156,6 +155,12 @@ impl Finding {
     pub fn no_result(mut self, why: impl Into<NoResult>) -> Self {
         self.no_result = Some(why.into());
         self
+    }
+
+    /// Whether a baseline can know it. Nobody knows what a test would have found
+    /// that had no result for a reason that passes.
+    pub fn is_comparable(&self) -> bool {
+        self.no_result.as_ref().is_none_or(NoResult::is_lasting)
     }
 
     pub fn repair(mut self, repair: Option<Repair>) -> Self {

@@ -1,6 +1,8 @@
 //! Changes proposed for a board, and what they do to its model. Nothing here
 //! touches the board file.
 
+use std::ops::Range;
+
 use super::*;
 
 /// One proposed change.
@@ -164,7 +166,7 @@ impl Shape {
     }
 
     /// An area that is no copper. A keepout forbids what [`NO_ROOM`] says.
-    pub(super) fn area(source: Source, layer: &str, outline: Outline) -> Self {
+    pub fn area(source: Source, layer: &str, outline: Outline) -> Self {
         let mut area = Self::copper(source, layer, "", 0.0, outline);
         (area.net, area.width) = (None, None);
         area.clearance_class = match source {
@@ -281,38 +283,46 @@ impl BoardGeometry {
         self.replace_shape(index, blank);
     }
 
-    /// The board without the empty indexes. Its other shapes have new ones, so
-    /// it lists no tracks and vias to take away.
+    /// The board without the empty indexes.
     pub fn without_blanks(&self) -> Self {
-        let mut board = Self {
-            shapes: Vec::with_capacity(self.shapes.len()),
-            copper: Vec::new(),
+        self.only(|shape| !shape.is_blank())
+    }
+
+    /// The board with these shapes only. They get new indexes, by which its
+    /// tracks, vias, texts, and lines are listed then.
+    pub fn only(&self, stays: impl Fn(&Shape) -> bool) -> Self {
+        let mut shapes = Vec::with_capacity(self.shapes.len());
+        // How many shapes stay before each index.
+        let mut before = Vec::with_capacity(self.shapes.len() + 1);
+        for shape in &self.shapes {
+            before.push(shapes.len());
+            if stays(shape) {
+                shapes.push(shape.clone());
+            }
+        }
+        before.push(shapes.len());
+        let now = |old: &Range<usize>| before[old.start]..before[old.end];
+        let copper = self.copper.iter().map(|item| CopperItem {
+            shapes: now(&item.shapes),
+            ..item.clone()
+        });
+        // A hidden text has no shape either, and is listed.
+        let prints = self.prints.iter().map(|print| Print {
+            shapes: now(&print.shapes),
+            ..print.clone()
+        });
+        Self {
+            copper: copper.filter(|item| !item.shapes.is_empty()).collect(),
+            prints: prints.collect(),
+            shapes,
             pours: self.pours.clone(),
             areas: self.areas.clone(),
-            prints: self.prints_without_blanks(),
             windows: WindowCache::default(),
             copper_layers: self.copper_layers.clone(),
             outer_copper_mm: self.outer_copper_mm,
             inner_copper_mm: self.inner_copper_mm,
             footprints: self.footprints.clone(),
-        };
-        let shapes = self.shapes.iter().filter(|shape| !shape.is_blank());
-        board.shapes.extend(shapes.cloned());
-        board
-    }
-
-    /// What is printed, with the indexes that its shapes get there.
-    fn prints_without_blanks(&self) -> Vec<Print> {
-        let mut kept = Vec::with_capacity(self.shapes.len() + 1);
-        kept.push(0);
-        for shape in &self.shapes {
-            kept.push(kept[kept.len() - 1] + usize::from(!shape.is_blank()));
         }
-        let prints = self.prints.iter().map(|print| Print {
-            shapes: kept[print.shapes.start]..kept[print.shapes.end],
-            ..print.clone()
-        });
-        prints.collect()
     }
 
     pub fn has_blanks(&self) -> bool {
@@ -591,5 +601,34 @@ mod tests {
         assert!(board.has_blanks());
         let left = board.without_blanks();
         assert_eq!(left.shapes, board.shapes[1..]);
+    }
+
+    #[test]
+    fn what_stays_is_listed_with_its_new_places() {
+        let mut board = board(&[
+            track("F.Cu", &[(0.0, 0.0), (1.0, 0.0)]),
+            via(1.0, 0.0),
+            track("B.Cu", &[(1.0, 0.0), (3.0, 0.0)]),
+        ]);
+        let item = |id: &str, shapes: Range<usize>, ends: [Point; 2]| CopperItem {
+            id: id.into(),
+            shapes,
+            ends,
+            length_mm: distance(ends[0], ends[1]),
+            hold: None,
+        };
+        board.copper = vec![
+            item("front", 0..1, [at(0.0, 0.0), at(1.0, 0.0)]),
+            item("via", 1..4, [at(1.0, 0.0); 2]),
+            item("back", 4..5, [at(1.0, 0.0), at(3.0, 0.0)]),
+        ];
+        board.blank_shape(0);
+        let left = board.without_blanks();
+        let listed: Vec<(&str, Range<usize>)> = left
+            .copper
+            .iter()
+            .map(|item| (item.id.as_str(), item.shapes.clone()))
+            .collect();
+        assert_eq!(listed, [("via", 0..3), ("back", 3..4)]);
     }
 }

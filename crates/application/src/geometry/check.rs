@@ -209,11 +209,14 @@ impl Owners<'_> {
         self.skip.is_some() && self.of(index) == self.skip
     }
 
-    /// `shape` as a map, with the `draft` id when it is proposed copper.
+    /// `shape` as a map, with the `draft` id when it is proposed copper, and
+    /// with its own when it is a track or via of the board.
     pub(super) fn described(&self, board: &BoardGeometry, index: usize) -> Value {
         let mut value = described(json!({}), &board.shapes[index]);
         if let Some(id) = self.of(index) {
             value["draft"] = json!(id);
+        } else if let Some(item) = board.copper_with(index) {
+            value["id"] = json!(item.id);
         }
         value
     }
@@ -930,7 +933,8 @@ pub(super) fn missing<'a>(
     let Some(other) = other.filter(|other| other.source != Source::Edge) else {
         return short;
     };
-    if measure.gap > 0.0 {
+    // What overlaps can have a gap of a little more than nothing.
+    if measure.gap > SLACK {
         return short;
     }
     let depths = pieces.map(|piece| overlap_depth(piece, &other.occupied));
@@ -1065,7 +1069,7 @@ pub(super) fn violations_json(
     measures: Vec<Measure>,
     owners: Owners,
 ) -> Vec<Value> {
-    violations_with(board, measures, owners, |_| None)
+    violations_with(board, measures, owners, |_, _| {})
 }
 
 /// [`violations_json`] of `placed`, each with how much is missing.
@@ -1075,18 +1079,17 @@ pub(super) fn in_the_way(
     measures: Vec<Measure>,
     owners: Owners,
 ) -> Vec<Value> {
-    violations_with(board, measures, owners, |measure| {
-        let missing = placed.missing(board, measure);
-        Some(("missingMm", json!(round_mm(missing))))
+    violations_with(board, measures, owners, |measure, entry| {
+        entry["missingMm"] = json!(round_mm(placed.missing(board, measure)));
     })
 }
 
-/// [`violations_json`] with one more thing to say about each.
-fn violations_with(
+/// [`violations_json`] with more to say about each.
+pub(super) fn violations_with(
     board: &BoardGeometry,
     mut measures: Vec<Measure>,
     owners: Owners,
-    more: impl Fn(&Measure) -> Option<(&'static str, Value)>,
+    more: impl Fn(&Measure, &mut Value),
 ) -> Vec<Value> {
     measures.retain(Measure::broken);
     measures.sort_by(|left, right| {
@@ -1097,9 +1100,7 @@ fn violations_with(
     let mut listed: Vec<Value> = Vec::new();
     for measure in &measures {
         let mut entry = measure_json(board, measure, owners);
-        if let Some((name, value)) = more(measure) {
-            entry[name] = value;
-        }
+        more(measure, &mut entry);
         // A via or a through pad breaks the same rule on each of its layers.
         let layer = entry
             .as_object_mut()

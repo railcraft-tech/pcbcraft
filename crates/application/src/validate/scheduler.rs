@@ -315,18 +315,7 @@ fn record(
         item.failed = false;
         item.assertions = 0;
     }
-    totals.tests += 1;
-    totals.count_result(&item.line);
-    if item.line.status == TestStatus::Skipped {
-        totals.skipped += 1;
-    } else {
-        totals.assertions += item.assertions;
-        match item.line.status {
-            TestStatus::Failed => totals.failed += 1,
-            TestStatus::Warning => totals.warnings += 1,
-            TestStatus::Passed | TestStatus::Skipped => {}
-        }
-    }
+    totals.count(&item);
     printer.test_line(&item.line);
 }
 
@@ -426,6 +415,24 @@ impl RunTotals {
 
     pub fn is_ok(&self) -> bool {
         self.failed == 0 && self.broken.is_empty()
+    }
+
+    fn count(&mut self, item: &FinishedTest) {
+        let status = item.line.status;
+        if status == TestStatus::Off {
+            return;
+        }
+        self.tests += 1;
+        self.count_result(&item.line);
+        match status {
+            TestStatus::Skipped => self.skipped += 1,
+            TestStatus::Failed => self.failed += 1,
+            TestStatus::Warning => self.warnings += 1,
+            TestStatus::Passed | TestStatus::Off => {}
+        }
+        if status != TestStatus::Skipped {
+            self.assertions += item.assertions;
+        }
     }
 
     fn count_result(&mut self, line: &TestLine) {

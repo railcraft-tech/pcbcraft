@@ -1382,6 +1382,74 @@ fn boxes_in_a_row_face_each_other_in_any_order() {
     }
 }
 
+/// The boxes of the sheets between two parts are on the way from one to the other, and
+/// nobody can name their pins before they are there.
+#[test]
+fn a_style_for_pins_on_two_sheets_goes_for_the_boxes_between_them() {
+    let two_sheets = || {
+        let mut plan = empty();
+        for reference in ["R1", "R2"] {
+            let file = format!("{reference}.kicad_sch");
+            let page = plan.add_sheet(0, reference, &file, "", None).unwrap();
+            let place = Place::Sheet(plan.schematic().pages[page].sheet);
+            add(&mut plan, new(reference, resistor(), at(20, 20)), place);
+        }
+        name(&mut plan, "A", "R1.1 R2.1").unwrap();
+        name(&mut plan, "B", "R1.2 R2.2").unwrap();
+        plan
+    };
+    let (line, labels) = ((1, 0), (0, 2));
+    let mut plan = two_sheets();
+    assert_eq!(between_boxes(&drawn(&plan)), [line, line]);
+    let old = saved(&drawn(&plan));
+    plan.set_style(&ends(&plan, "R1.1 R2.1"), LineStyle::Label);
+    assert_eq!(between_boxes(&drawn(&plan)), [labels, line]);
+    // What is said of one of them goes for its own sheet.
+    let mut plan = two_sheets();
+    plan.set_style(&ends(&plan, "R1.1"), LineStyle::Label);
+    assert_eq!(between_boxes(&drawn(&plan)), [line, line]);
+    // A line that is there already goes.
+    let mut plan = Plan::new(old);
+    plan.set_style(&ends(&plan, "R1.1 R2.1"), LineStyle::Label);
+    let drawing = drawn(&plan);
+    assert_eq!(between_boxes(&drawing), [labels]);
+    assert_eq!(drawing.schematic.sheets[0].wires.len(), 3);
+}
+
+#[test]
+fn the_paper_grows_although_a_text_came_with_the_boxes() {
+    let with_sheets = |mut plan: Plan| {
+        for index in 1..=12 {
+            let file = format!("{index}.kicad_sch");
+            let own = format!("S{index}");
+            plan.add_sheet(0, &own, &file, "", None).unwrap();
+            let page = plan.page(&own).unwrap();
+            let name = format!("R{index}");
+            let sheet = plan.schematic().pages[page].sheet;
+            add(
+                &mut plan,
+                new(&name, resistor(), at(20, 20)),
+                Place::Sheet(sheet),
+            );
+        }
+        let drawing = plan.draw();
+        let main = &drawing.schematic.sheets[0];
+        let page = Area::between(Spot::new(0, 0), main.paper);
+        let mut boxes = main.boxes.iter();
+        let is_inside = boxes.all(|own| page.holds(own.area.min) && page.holds(own.area.max));
+        (main.paper.mm(), is_inside)
+    };
+    let text = "A legend\n".repeat(20);
+    let mut plan = empty();
+    plan.write(&text, at(60, 40), 1.27, Place::Sheet(0));
+    assert_eq!(with_sheets(plan), ([420.0, 297.0], true));
+    // Somebody chose the paper of a sheet with something on it.
+    let mut plan = empty();
+    plan.write(&text, at(60, 40), 1.27, Place::Sheet(0));
+    let plan = Plan::new(saved(&drawn(&plan)));
+    assert_eq!(with_sheets(plan).0, [297.0, 210.0]);
+}
+
 #[test]
 fn a_larger_paper_has_room() {
     let mut schematic = grouped();

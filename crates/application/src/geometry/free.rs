@@ -45,10 +45,36 @@ pub struct FreeOptions {
 }
 
 /// Places that are nearly free in an answer without a free one.
-const ALMOST: usize = 3;
+pub(super) const ALMOST: usize = 3;
 
 /// Places tried at most, so a fine step over a large radius cannot run on.
 const TRIES: f64 = 250_000.0;
+
+/// A millimetre farther away is worth as much as so much more that is missing.
+pub(super) const FARTHER: f64 = 0.02;
+
+/// The first `count` of some places that fit. Two of them closer than `apart`
+/// would be the same answer.
+pub(super) fn pick<T>(
+    places: impl IntoIterator<Item = T>,
+    at: impl Fn(&T) -> Point,
+    (apart, count): (f64, usize),
+    mut fits: impl FnMut(&T) -> bool,
+) -> Vec<T> {
+    let mut found: Vec<T> = Vec::new();
+    for place in places {
+        if found.len() == count {
+            break;
+        }
+        let is_known = found
+            .iter()
+            .any(|have| distance(at(have), at(&place)) < apart);
+        if !is_known && fits(&place) {
+            found.push(place);
+        }
+    }
+    found
+}
 
 /// The places of a grid around a point, the nearest first.
 pub(super) fn places_around(
@@ -92,13 +118,11 @@ pub fn free_json(
     options: &FreeOptions,
 ) -> Result<Value, GeometryError> {
     let points = places_around(around, options.radius, options.step)?;
-    let mut found: Vec<Point> = Vec::new();
+    let found: Vec<Point>;
     let mut told = json!({});
     // A part moves tracks and vias away, so they do not close a place. The
     // answer names them.
     let mut crossed: Option<Crossed<'_>> = None;
-    // Two answers closer than the thing itself would be the same answer.
-    let apart;
     match fit {
         Fit::Via {
             net,
@@ -121,26 +145,24 @@ pub fn free_json(
                 told["forbidden"] = json!(forbidden_json(std::iter::empty(), banned.clone()));
             }
             let window = placed.window();
-            apart = window.width();
             let reach = reach(board, rules);
             let among = near(board, window.grown(options.radius), reach);
-            for at in points {
-                if found.len() == options.count {
-                    break;
-                }
-                if found.iter().any(|have| distance(*have, at) < apart) {
-                    continue;
-                }
-                placed.move_via(at);
-                if placed.fits_well(board, &among, rules, reach) {
-                    found.push(at);
-                }
-            }
+            let wanted = (window.width(), options.count);
+            found = pick(
+                points,
+                |at| *at,
+                wanted,
+                |at| {
+                    placed.move_via(*at);
+                    placed.fits_well(board, &among, rules, reach)
+                },
+            );
             let usual = if found.is_empty() { ALMOST } else { 0 };
             let almost = options.almost.unwrap_or(usual);
             if almost > 0 && banned.is_none() {
                 let where_to = (around, options.radius, options.step);
-                told["almost"] = json!(almost_json(board, rules, where_to, placed, almost)?);
+                let almost = almost_json(board, rules, where_to, placed, &among, almost)?;
+                told["almost"] = json!(almost);
             }
         }
         Fit::Part {
@@ -159,7 +181,6 @@ pub fn free_json(
                     return Err(board.no_symbol(name));
                 }
             }
-            apart = width.min(*height);
             crossed = Some(Crossed {
                 size: (*width, *height),
                 back: *back,
@@ -177,27 +198,24 @@ pub fn free_json(
                 })
                 .map(|shape| (shape, outline_window(&shape.occupied)))
                 .collect();
-            for at in points {
-                if found.len() == options.count {
-                    break;
-                }
-                if found.iter().any(|have| distance(*have, at) < apart) {
-                    continue;
-                }
-                let body = rectangle(at, *width, *height);
-                let window = outline_window(&body);
-                let free = blockers.iter().all(|(shape, bounds)| {
-                    if shape.source == Source::Edge && shape.inset {
-                        return contains(&shape.occupied, at)
-                            && boundary_gap(&body, &shape.occupied).distance > 1e-6;
-                    }
-                    window_gap(window, *bounds) > 1e-6
-                        || filled_separation(&body, &shape.occupied).distance > 1e-6
-                });
-                if free {
-                    found.push(at);
-                }
-            }
+            let wanted = (width.min(*height), options.count);
+            found = pick(
+                points,
+                |at| *at,
+                wanted,
+                |at| {
+                    let body = rectangle(*at, *width, *height);
+                    let window = outline_window(&body);
+                    blockers.iter().all(|(shape, bounds)| {
+                        if shape.source == Source::Edge && shape.inset {
+                            return contains(&shape.occupied, *at)
+                                && boundary_gap(&body, &shape.occupied).distance > 1e-6;
+                        }
+                        window_gap(window, *bounds) > 1e-6
+                            || filled_separation(&body, &shape.occupied).distance > 1e-6
+                    })
+                },
+            );
         }
     }
     let places: Vec<Value> = found

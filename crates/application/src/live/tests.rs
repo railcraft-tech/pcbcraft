@@ -616,7 +616,7 @@ fn a_text_of_a_part_that_kicad_would_damage_changes_only_in_the_file() {
         let mut board = BoardGeometry::clone(plain.board());
         board.footprints[0].snags = snags;
         board.prints.push(Print {
-            id: "id-R1".into(),
+            id: Some("id-R1".into()),
             layer: "F.Fab".into(),
             part: Some("R1".into()),
             locked: false,
@@ -632,6 +632,8 @@ fn a_text_of_a_part_that_kicad_would_damage_changes_only_in_the_file() {
                 across: Align::Centre,
                 down: Align::Centre,
                 is_mirrored: false,
+                is_italic: false,
+                has_other_font: false,
                 stays_upright: true,
                 is_hidden: true,
             }),
@@ -797,7 +799,11 @@ fn what_would_go_wrong_without_a_word_is_refused() {
     world.apply(&draft(), |_| {}).unwrap();
     let twice = refused(&world, &draft());
     assert!(
-        twice.contains("change 1: the track of GND on F.Cu from -8,-4"),
+        twice.contains("the track of GND on F.Cu from -8,-4 to 4,-4 (change 1)"),
+        "{twice}"
+    );
+    assert!(
+        twice.contains("the via of GND at 8,-4 (change 2)"),
         "{twice}"
     );
 
@@ -912,37 +918,66 @@ fn edits_that_cannot_be_told_are_not_said_to_be_none() {
     assert!(note.contains("GND on F.Cu"), "{note}");
 }
 
-/// A new way often begins or ends like the old one.
-#[test]
-fn a_removed_track_can_be_drawn_again() {
-    let world = World::with(|state| {
-        let ends = [[-5_000_000, 0], [5_000_000, 0]];
+/// KiCad with the track of SDA that the board of the draft has too.
+fn with_bus() -> World {
+    World::with(|state| {
+        let ends = [Point::new(-5.0, 0.0), Point::new(5.0, 0.0)];
         state.open.copper.push(Copper {
             id: "bus".into(),
             net: "SDA".into(),
-            form: Form::Track {
-                ends,
-                layer: "F.Cu".into(),
-                width: 250_000,
-            },
+            form: Form::track("F.Cu", 0.25, ends),
         });
         state.file = state.open.text();
-    });
-    let again = |draft: &mut Draft| {
-        let track = [Point::new(5.0, 0.0), Point::new(-5.0, 0.0)];
-        let added = draft.add_track("SDA", (&track, "F.Cu", None), TrackAngle::Free, true);
-        assert_eq!(added.unwrap()["added"], true);
-    };
-    let mut twice = samples::draft();
-    again(&mut twice);
-    let refused = world.apply(&twice, |_| {}).unwrap_err().to_string();
-    assert!(refused.contains("on the board already"), "{refused}");
+    })
+}
 
+fn draw(draft: &mut Draft, points: &[(f64, f64)]) {
+    let points: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+    let added = draft.add_track("SDA", (&points, "F.Cu", None), TrackAngle::Free, true);
+    assert_eq!(added.unwrap()["added"], true);
+}
+
+/// A new way often begins or ends like the old one.
+#[test]
+fn a_removed_track_can_be_drawn_again() {
+    let world = with_bus();
     let mut draft = samples::draft();
     draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
-    again(&mut draft);
+    draw(&mut draft, &[(5.0, 0.0), (-5.0, 0.0)]);
     let answer = world.apply(&draft, |_| {}).unwrap();
     assert_eq!(answer["saved"], true, "{answer}");
+}
+
+#[test]
+fn a_track_that_was_there_stays_when_the_change_is_taken_back() {
+    let world = with_bus();
+    let start = world.state().open.clone();
+    // The DRC finds an error in what is new.
+    world.state().wrong = "-1000000";
+    let mut draft = samples::draft();
+    draw(&mut draft, &[(5.0, 0.0), (-5.0, 0.0), (-5.0, -1.0)]);
+    let answer = world
+        .apply(&draft, |own| own.on_errors = OnErrors::Keep)
+        .unwrap();
+    assert_eq!(answer["kept"], true, "{answer}");
+    let there = &answer["alreadyThere"];
+    assert_eq!(there.as_array().unwrap().len(), 1, "{there}");
+    assert_eq!(there[0]["points"], json!([[5.0, 0.0], [-5.0, 0.0]]));
+    assert_eq!(answer["items"][0]["ids"].as_array().unwrap().len(), 1);
+    let waiting = world.state().waiting.clone().unwrap();
+    assert_eq!(waiting.copper.len(), 1, "only the new one is in the record");
+    assert_eq!(world.state().open.copper.len(), 2);
+
+    world.resolve(Decision::TakeBack).unwrap();
+    assert_eq!(world.state().open, start);
+    // With nothing new there is nothing to do.
+    let mut same = samples::draft();
+    draw(&mut same, &[(5.0, 0.0), (-5.0, 0.0)]);
+    let refused = world.apply(&same, |_| {}).unwrap_err().to_string();
+    assert!(
+        refused.contains("everything that the draft adds"),
+        "{refused}"
+    );
 }
 
 /// The copper goes to the board, and the rules it was planned with do not.

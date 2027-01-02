@@ -9,6 +9,8 @@ use pcbcraft_domain::board_update::{
     compare, parts_without_symbol, Aspect, BoardUpdate, Copper, Difference, PartUpdate,
     PlacedBoard, Problem, Wanted, WantedPart, Wishes,
 };
+use pcbcraft_domain::names::natural;
+use pcbcraft_domain::schematic::TitleBlock;
 use pcbcraft_domain::validate::Violation;
 use pcbcraft_domain::variant::Variant;
 use serde_json::{json, Value};
@@ -64,6 +66,15 @@ struct Plan {
     footprints: BTreeMap<String, FoundFootprint>,
     /// Variants that only the board has.
     old_variants: Vec<String>,
+    /// The rows of the title block that the main sheet has in another way.
+    title_rows: Vec<TitleRow>,
+    resets_pads: bool,
+}
+
+struct TitleRow {
+    name: String,
+    from: String,
+    to: String,
 }
 
 struct PinsWithoutPad {
@@ -241,26 +252,40 @@ impl Plan {
         let Wanted {
             parts: mut wanted,
             variants,
+            title,
         } = desk.files.wanted(desk.schematic)?;
         let (own, problems) = parts_without_symbol(&wanted, &placed, wishes);
         wanted.extend(own);
         let mut update = compare(&wanted, &placed, wishes);
         update.problems.extend(problems);
         update.variants = placed.new_variants(&variants);
+        let title = placed.new_title(&title);
+        let title_rows = title.as_ref().map(|new| title_rows(&placed.title, new));
+        update.title = title.filter(|_| wishes.title);
         let is_old = |own: &&Variant| !variants.iter().any(|new| new.name == own.name);
         let old = placed.variants.iter().filter(is_old);
         let old_variants = old.map(|own| own.name.clone()).collect();
         let exchanged = update.parts.iter().filter(|part| part.is_exchanged);
         let new = update.add.iter().copied();
+        let old = exchanged.clone();
+        let old = old.map(|part| placed.parts[part.placed].footprint.as_str());
         let ids: BTreeSet<&str> = new
             .chain(exchanged.map(|part| part.wanted))
             .map(|index| wanted[index].footprint.as_str())
             .collect();
-        let footprints = if ids.is_empty() {
-            BTreeMap::new()
-        } else {
-            desk.files.footprints(desk.board, &text, &ids)?
+        let old = old.filter(|id| !id.is_empty() && !ids.contains(id));
+        let old: BTreeSet<&str> = old.collect();
+        let load = |ids: &BTreeSet<&str>| match ids.is_empty() {
+            true => Ok(BTreeMap::new()),
+            false => desk.files.footprints(desk.board, &text, ids),
         };
+        let mut footprints = load(&ids)?;
+        // The old ones only tell what somebody changed on the board, so one that cannot
+        // be read is as one that no library has.
+        footprints.extend(load(&old).unwrap_or_else(|_| {
+            let one_by_one = old.iter().filter_map(|id| load(&[*id].into()).ok());
+            one_by_one.flatten().collect()
+        }));
         Ok(Self {
             text,
             placed,
@@ -268,6 +293,8 @@ impl Plan {
             footprints,
             wanted,
             old_variants,
+            title_rows: title_rows.unwrap_or_default(),
+            resets_pads: wishes.reset_pads,
         })
     }
 
@@ -275,9 +302,10 @@ impl Plan {
     fn problems(&self, wishes: &Wishes) -> Vec<String> {
         let mut found = Vec::new();
         for (id, own) in &self.footprints {
-            if let FoundFootprint::Missing(why) = own {
-                let parts = self.with_footprint(id).join(", ");
-                found.push(format!("{parts}: {why}"));
+            let parts = self.with_footprint(id);
+            // No part needs one that is replaced.
+            if let (FoundFootprint::Missing(why), false) = (own, parts.is_empty()) {
+                found.push(format!("{}: {why}", parts.join(", ")));
             }
         }
         for reference in &wishes.refresh {
@@ -349,8 +377,19 @@ impl Plan {
     }
 
     /// What somebody has to look at, and what is no reason to stop.
-    fn notes(&self) -> Vec<String> {
+    fn notes(&self, made: Option<&UpdatedBoard>) -> Vec<String> {
         let mut notes = Vec::new();
+        notes.extend(made.and_then(note_of_texts));
+        notes.extend(made.and_then(note_of_drawings));
+        notes.extend(self.note_of_title());
+        let mut exchanged = self.update.parts.iter().filter(|part| part.is_exchanged);
+        if self.resets_pads && exchanged.next().is_none() {
+            notes.push(
+                "reset_pads is for parts that get a footprint, and no part does. Name them in \
+                 refresh"
+                    .into(),
+            );
+        }
         for (reference, problem) in &self.update.problems {
             match problem {
                 Problem::NoFootprint => notes.push(format!(
@@ -398,6 +437,22 @@ impl Plan {
             }
         }
         notes
+    }
+
+    /// KiCad's own update leaves the title block alone, and nobody misses it.
+    fn note_of_title(&self) -> Option<String> {
+        if self.title_rows.is_empty() || self.update.title.is_some() {
+            return None;
+        }
+        let rows = self.title_rows.iter().map(|row| {
+            let TitleRow { name, from, to } = row;
+            format!("{name} '{from}' and not '{to}'")
+        });
+        Some(format!(
+            "the title block of the board is not that of the main sheet: {}. The revision in the \
+             files for the factory is from the board. title takes over what the sheet says",
+            rows.collect::<Vec<_>>().join(", ")
+        ))
     }
 
     /// The parts with pins that no pad of their footprint belongs to.
@@ -518,6 +573,8 @@ impl Plan {
                 "deleted": left.is_deleted,
             })
         });
+        let title = self.title_rows.iter();
+        let title = title.map(|row| json!({"what": row.name, "from": row.from, "to": row.to}));
         json!({
             "upToDate": update.is_empty(),
             "summary": self.summary(),
@@ -525,11 +582,13 @@ impl Plan {
             "change": change.collect::<Vec<_>>(),
             "fields": self.fields(),
             "variants": update.variants.iter().map(|own| &own.name).collect::<Vec<_>>(),
+            "titleBlock": title.collect::<Vec<_>>(),
             "extra": extra.collect::<Vec<_>>(),
             "nets": nets.collect::<Vec<_>>(),
             "oldNets": old_nets.collect::<Vec<_>>(),
             "leftOnPads": [],
-            "notes": self.notes(),
+            "padSettings": made.map_or_else(Vec::new, pad_settings),
+            "notes": self.notes(made),
         })
     }
 
@@ -593,6 +652,80 @@ impl Plan {
     }
 }
 
+/// Texts that another footprint has put back.
+fn note_of_texts(made: &UpdatedBoard) -> Option<String> {
+    let texts = made.made_anew.iter().flat_map(|part| {
+        let texts = part.reset_texts.iter();
+        texts.map(|text| format!("{}.{text}", part.reference))
+    });
+    let texts: Vec<String> = texts.collect();
+    (!texts.is_empty()).then(|| {
+        format!(
+            "{}: the new footprint is not as large as the old one, so these texts are where it \
+             has them and no longer where they were on the board. d.set_text moves them",
+            texts.join(", ")
+        )
+    })
+}
+
+/// What somebody had drawn on a part, which is gone with its old footprint.
+fn note_of_drawings(made: &UpdatedBoard) -> Option<String> {
+    let parts = made.made_anew.iter().filter_map(|part| {
+        let layers = part.lost_drawings.iter();
+        let layers = layers.map(|(layer, count)| format!("{count} on {layer}"));
+        let layers: Vec<String> = layers.collect();
+        (!layers.is_empty()).then(|| format!("{} ({})", part.reference, layers.join(", ")))
+    });
+    let parts: Vec<String> = parts.collect();
+    (!parts.is_empty()).then(|| {
+        format!(
+            "lines and texts that only the board had went with the old footprint: {}. Draw in the \
+             library what has to stay",
+            parts.join(", ")
+        )
+    })
+}
+
+fn title_rows(board: &TitleBlock, new: &TitleBlock) -> Vec<TitleRow> {
+    let old: BTreeMap<String, &str> = board.rows().into_iter().collect();
+    let rows = new.rows().into_iter().filter_map(|(name, to)| {
+        let from = old.get(&name).copied().unwrap_or_default();
+        (from != to).then(|| TitleRow {
+            from: from.into(),
+            to: to.into(),
+            name,
+        })
+    });
+    rows.collect()
+}
+
+/// What was set on the pads of the parts that got a footprint. Pads with the same
+/// setting and the same end stand together.
+fn pad_settings(made: &UpdatedBoard) -> Vec<Value> {
+    let settings = made.made_anew.iter().flat_map(|part| {
+        let mut groups: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for own in &part.settings {
+            let is_of_pad = own.pad.is_some();
+            let group = (is_of_pad, &own.name, &own.value, &own.library, own.is_kept);
+            let pads = groups.entry(group).or_default();
+            pads.extend(own.pad.as_ref().map(|pad| (natural(pad), pad)));
+        }
+        groups.into_iter().map(|(group, pads)| {
+            let (is_of_pad, name, value, library, is_kept) = group;
+            let pads: Vec<&String> = pads.into_iter().map(|(_, pad)| pad).collect();
+            json!({
+                "ref": part.reference,
+                "pads": is_of_pad.then_some(pads),
+                "setting": name,
+                "value": value,
+                "library": library,
+                "kept": is_kept,
+            })
+        })
+    });
+    settings.collect()
+}
+
 fn is_field(difference: &Difference) -> bool {
     matches!(difference.what, Aspect::Field(_))
 }
@@ -617,8 +750,10 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    use pcbcraft_domain::board_update::{PadNet, PlacedPart};
+    use pcbcraft_domain::board_update::{NewPart, PadNet, PlacedPart};
+    use pcbcraft_domain::footprint::Setting;
     use pcbcraft_domain::geometry::BoardGeometry;
+    use pcbcraft_domain::schematic::Stamp;
     use pcbcraft_domain::validate::{Severity, ViolationItem};
 
     use super::*;
@@ -632,7 +767,13 @@ mod tests {
         wanted: Vec<WantedPart>,
         variants: Vec<Variant>,
         placed_variants: Vec<Variant>,
+        /// Of the main sheet and of the board.
+        titles: [TitleBlock; 2],
         missing: Option<&'static str>,
+        /// A footprint that no library has.
+        gone: &'static str,
+        /// A footprint whose file is damaged.
+        damaged: &'static str,
         is_only_on_board: bool,
         copper: BTreeMap<String, Copper>,
         geometry: BoardGeometry,
@@ -641,6 +782,8 @@ mod tests {
         /// About this part, and only when the board has it.
         finds_from: &'static str,
         is_locked: bool,
+        /// What the update says about the parts that got a footprint.
+        made_anew: Vec<NewPart>,
         waiting: Mutex<Option<WaitingChange>>,
     }
 
@@ -720,11 +863,117 @@ mod tests {
         assert!(note.contains("own:R_1206 in the variant Lite"), "{told}");
     }
 
+    #[test]
+    fn a_board_says_that_its_revision_is_old_and_takes_the_new_one_when_asked() {
+        let title = |revision: &str, comments: &[&str]| TitleBlock {
+            title: "Own".into(),
+            stamp: Stamp {
+                revision: revision.into(),
+                comments: comments.iter().map(|own| own.to_string()).collect(),
+                ..Stamp::default()
+            },
+        };
+        let mut project = Project::new("R1", &["R1"]);
+        project.wanted[0].pads = [("1".to_string(), PadNet::default())].into();
+        project.titles = [title("4", &[]), title("3", &["only here"])];
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["upToDate"], true, "{told}");
+        let row = json!([{"what": "revision", "from": "3", "to": "4"}]);
+        assert_eq!(told["titleBlock"], row, "{told}");
+        let note = told["notes"][0].as_str().unwrap();
+        assert!(note.contains("revision '3' and not '4'"), "{note}");
+        let told = project
+            .update(|request| request.wishes.title = true)
+            .unwrap();
+        let fits = (&told["upToDate"], &told["saved"], &told["notes"]);
+        assert_eq!(fits, (&json!(false), &json!(true), &json!([])), "{told}");
+
+        // A sheet without a revision does not take that of the board away.
+        project.titles = [title("", &[]), title("3", &[])];
+        let told = project
+            .update(|request| request.wishes.title = true)
+            .unwrap();
+        assert_eq!(
+            (&told["upToDate"], &told["titleBlock"]),
+            (&json!(true), &json!([]))
+        );
+    }
+
+    #[test]
+    fn a_footprint_that_is_replaced_does_not_have_to_be_in_a_library() {
+        let mut project = Project::new("R1", &["R1"]);
+        project.gone = "own:R";
+        project.wanted[0].footprint = "own:New".into();
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["problems"], json!([]), "{told}");
+        project.gone = "own:New";
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["problems"], json!(["R1: gone"]), "{told}");
+        // Nor does its file have to be in order. That of the new one has to.
+        (project.gone, project.damaged) = ("", "own:R");
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["problems"], json!([]), "{told}");
+        project.damaged = "own:New";
+        let refused = project.update(|request| request.apply = false).unwrap_err();
+        assert_eq!(refused.to_string(), "own:New ends too early");
+    }
+
+    #[test]
+    fn the_answer_names_what_a_new_footprint_kept_and_what_it_dropped() {
+        let mut project = Project::new("R1 R2", &["R1", "R2"]);
+        let set = |pad: Option<&str>, library: Option<&str>| Setting {
+            pad: pad.map(String::from),
+            name: "zone_connect".into(),
+            value: "solid".into(),
+            library: library.map(String::from),
+            is_kept: library.is_none(),
+        };
+        project.made_anew = vec![NewPart {
+            reference: "R1".into(),
+            settings: vec![
+                set(Some("10"), None),
+                set(Some("2"), None),
+                set(Some("2"), None),
+                set(Some("1"), Some("none")),
+                set(None, None),
+            ],
+            reset_texts: vec!["Reference".into(), "Value".into()],
+            lost_drawings: [("B.SilkS".to_string(), 2), ("B.Cu".to_string(), 1)].into(),
+        }];
+        let refresh = |request: &mut Request| {
+            request.apply = false;
+            request.wishes.refresh = ["R1".to_string()].into();
+        };
+        let told = project.update(refresh).unwrap();
+        let one = |pads: Value, library: Value, kept: bool| {
+            json!({"ref": "R1", "pads": pads, "setting": "zone_connect", "value": "solid",
+                   "library": library, "kept": kept})
+        };
+        let expected = json!([
+            one(Value::Null, Value::Null, true),
+            one(json!(["2", "10"]), Value::Null, true),
+            one(json!(["1"]), json!("none"), false),
+        ]);
+        assert_eq!(told["padSettings"], expected, "{told}");
+        let note = told["notes"][0].as_str().unwrap();
+        assert!(note.starts_with("R1.Reference, R1.Value: "), "{note}");
+        let note = told["notes"][1].as_str().unwrap();
+        assert!(note.contains(": R1 (1 on B.Cu, 2 on B.SilkS). "), "{note}");
+
+        // Without a part that gets a footprint there is nothing to reset.
+        project.made_anew.clear();
+        let reset = |request: &mut Request| request.wishes.reset_pads = true;
+        let told = project.update(reset).unwrap();
+        let note = told["notes"][0].as_str().unwrap();
+        assert!(note.contains("Name them in refresh"), "{note}");
+    }
+
     impl BoardUpdater for Project {
         fn wanted(&self, _: &Path) -> Result<Wanted> {
             Ok(Wanted {
                 parts: self.wanted.clone(),
                 variants: self.variants.clone(),
+                title: self.titles[0].clone(),
             })
         }
 
@@ -745,6 +994,7 @@ mod tests {
                 parts: text.split_whitespace().map(part).collect(),
                 variants: self.placed_variants.clone(),
                 copper: self.copper.clone(),
+                title: self.titles[1].clone(),
             })
         }
 
@@ -754,8 +1004,14 @@ mod tests {
             _: &str,
             ids: &BTreeSet<&str>,
         ) -> Result<BTreeMap<String, FoundFootprint>> {
+            ensure!(
+                !ids.contains(self.damaged),
+                "{} ends too early",
+                self.damaged
+            );
             let own = Definition {
                 text: String::new(),
+                original: String::new(),
                 pads: ["1".to_string()].into(),
             };
             let own = match self.missing {
@@ -763,7 +1019,10 @@ mod tests {
                 None if self.is_only_on_board => FoundFootprint::Board(own),
                 None => FoundFootprint::Library(own),
             };
-            let found = ids.iter().map(|id| (id.to_string(), own.clone()));
+            let found = ids.iter().map(|id| match *id == self.gone {
+                true => (id.to_string(), FoundFootprint::Missing("gone".into())),
+                false => (id.to_string(), own.clone()),
+            });
             Ok(found.collect())
         }
 
@@ -787,6 +1046,7 @@ mod tests {
             Ok(UpdatedBoard {
                 text: kept.chain(new).collect::<Vec<_>>().join(" "),
                 added_at: vec![[1.0, 2.0]; update.add.len()],
+                made_anew: self.made_anew.clone(),
             })
         }
 

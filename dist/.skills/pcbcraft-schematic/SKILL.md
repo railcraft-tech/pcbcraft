@@ -25,6 +25,8 @@ Everything happens in scripts, with `script_run`: `schematic()` opens the projec
 
 ## The script
 
+Without a project yet, `project_new` with a `name` makes an empty one.
+
 Look symbols and footprints up before you place a part, by words or by its order code. The symbol says how its pins are called and on which side they are:
 
 ```rhai
@@ -124,6 +126,8 @@ d.set("C3", #{ value: "1uF" });
 d.report()
 ```
 
+The same circuit several times is a function that is called on the draft: `fn pull_up(line) { let part = this.place("R?", ...); this.net(line, [part.ref + ".2"]); }` and `d.pull_up("SDA")`. With the draft as an argument, `pull_up(d, "SDA")`, it changes a copy, and nothing is in `d`.
+
 A rectangle with a title in it is a group, also when a person drew it. It grows, and its neighbours make room. What the draft does not mention stays as it is. `move`, `delete`, `disconnect`, and `set` change old parts in the same way.
 
 For a new revision:
@@ -132,9 +136,9 @@ For a new revision:
 - **Another symbol for a part**: `d.set("U1", #{ symbol: "Library:Name", value: ... })`, and `d.refresh_symbol("U1")` when its symbol was corrected in the library. Never delete the part and place it again: it would lose its id, its fields, and its footprint on the board. Read `gonePins` and `newPins` in the answer.
 - **Leftovers**: `s.problems()` lists lines, labels, and supply symbols that no part is connected to as `orphan`. `d.sweep()` takes them away, and `d.clear("MCU")` takes loose texts and drawings. Say what goes before you apply it, because a label can wait for a part that comes later.
 - **Texts that are not true any more**, such as an I2C address or the name of a chip: `d.set_text(id, #{ text: "..." })`, with the ids of `s.sheets` under `notes`. After a change of a part look through these texts, because nothing else finds them.
-- **Title blocks**: `d.sheet("/", #{ rev: "B", date: "2026-12-28", all_sheets: true })`.
+- **Title blocks**: `d.sheet("/", #{ rev: "B", date: "2026-12-28", all_sheets: true })`. Sheets that later steps of the draft make get it too.
 - **Not in the BOM or the position files**: `in_bom: false` and `in_pos: false` in `place` and `set`.
-- **Label or line** at some pins, when the usual choice is not good: `style: "label"` or `"line"` in `net` and `connect`.
+- **Label or line** at some pins, when the usual choice is not good: `style: "label"` or `"line"` in `net` and `connect`. With pins on two sheets it holds for the boxes on the main sheet too.
 
 ## Save it once, at the end
 

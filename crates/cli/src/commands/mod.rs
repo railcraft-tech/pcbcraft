@@ -35,6 +35,7 @@ pub mod output;
 pub mod panel;
 pub mod parts;
 pub mod programs;
+pub mod project;
 pub mod providers;
 pub mod report;
 pub mod schematic;
@@ -201,14 +202,16 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "kicad_update_pcb",
-            description: "Bring the board in line with the schematic, as Tools > Update PCB from Schematic does it in KiCad: adds new parts in rows below the board, exchanges footprints, and updates references, values, fields, marks such as dnp, and the nets of pads. Copper of a net that only got a new name goes along. Without apply it only says what would change; look at it first: summary counts it, change has values, footprints, and nets, and fields what is only written in the parts. With apply KiCad checks a copy, and the file is written when its DRC finds no new errors; missing connections do not count, because new parts have none. Otherwise on_errors decides, as for kicad_apply: takenBack true or kept true. For a board that is open in KiCad it can only tell; there the user does it with the menu. ok false: problems says what is in the way. refresh gives parts the present footprint of the library, for example after a library footprint was corrected, and footprint gives another one to a part that is only on the board. Afterwards place the new parts and route with a draft in script_run.",
+            description: "Bring the board in line with the schematic, as Tools > Update PCB from Schematic does it in KiCad: adds new parts in rows below the board, exchanges footprints, and updates references, values, fields, marks such as dnp, and the nets of pads. Copper of a net that only got a new name goes along. Without apply it only says what would change; look at it first: summary counts it, change has values, footprints, and nets, and fields what is only written in the parts. With apply KiCad checks a copy, and the file is written when its DRC finds no new errors; missing connections do not count, because new parts have none. Otherwise on_errors decides, as for kicad_apply: takenBack true or kept true. For a board that is open in KiCad it can only tell; there the user does it with the menu. ok false: problems says what is in the way. refresh gives parts the present footprint of the library, for example after a library footprint was corrected, and footprint gives another one to a part that is only on the board. padSettings names what was set on the pads of these parts by hand, such as a solid connection to a zone, and whether they kept it: after kept false look whether the board still needs it. Afterwards place the new parts and route with a draft in script_run.",
             input_schema: schema(
                 json!({
                     "apply": {"type": "boolean", "description": "Write the board. Defaults to false: only say what would change."},
                     "by_reference": {"type": "boolean", "description": "Take a part of the board with the same reference for the one of the schematic, when no part has its symbol. For a part that was deleted in the schematic and drawn again."},
                     "delete_extra": {"type": "boolean", "description": "Delete the parts that the schematic does not have. Locked ones stay, and those marked as not in the schematic. Look at extra in the answer without it first."},
                     "delete_copper": {"type": "boolean", "description": "Delete the tracks, vias, and zones of nets that no pad has any more. Locked ones stay, and those in a group. Look at oldNets in the answer without it first."},
-                    "refresh": {"type": "array", "items": {"type": "string"}, "description": "Parts that get their footprint from the library anew, by reference, for example [\"J6\"]. Place, side, angle, and texts stay."},
+                    "refresh": {"type": "array", "items": {"type": "string"}, "description": "Parts that get their footprint from the library anew, by reference, for example [\"J6\"]. Place, side, angle, and texts stay, and so does what was set on the pads, see padSettings."},
+                    "reset_pads": {"type": "boolean", "description": "Take the pads of the parts in refresh as the library has them, without what was set on them on the board. For a footprint that was corrected by taking such a setting out of it."},
+                    "title": {"type": "boolean", "description": "Take over the title block of the main sheet: title, revision, date, company, and comments. The Gerber job file has the revision from the board. Without it, titleBlock and a note say what differs."},
                     "footprint": {"type": "array", "items": {"type": "string"}, "description": "Another footprint for parts that are only on the board, such as a hole without a symbol: REF=LIBRARY:NAME, for example [\"H3=MountingHole:MountingHole_3.2mm_M3\"]. In place of the reference the id of the part works too. Place, side, and angle stay. A part with a symbol gets its footprint in the schematic."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC finds new errors: take_back leaves the board as it was, keep lets the update wait beside the file until kicad_resolve. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
@@ -232,6 +235,17 @@ fn registry() -> Vec<Tool> {
                 &["decision"],
             ),
             run: |cwd, args: kicad::ResolveArgs| kicad::resolve(cwd, &args),
+        },
+        tool! {
+            name: "project_new",
+            description: "Make a new KiCad project: an empty schematic, an empty board with two copper layers, and the rules and the net class that KiCad gives to a new project. Answers with the three files. Writes nothing when one of them is there already. Then give the board its layers with stackup_apply and the rules of the fabricator with board_setup, draw the schematic with schematic().draft() in script_run, and bring its parts into the board with kicad_update_pcb.",
+            input_schema: schema(
+                json!({
+                    "name": {"type": "string", "description": "Name of the project, or a path from cwd that ends in it, such as boards/amplifier. Folders on the way are made."}
+                }),
+                &["name"],
+            ),
+            run: |cwd, args: project::ProjectNewArgs| project::new(cwd, &args),
         },
         tool! {
             name: "board_setup",
@@ -321,6 +335,7 @@ fn registry() -> Vec<Tool> {
                 json!({
                     "name": {"type": "string", "description": "Name of the stackup from stackup_list, for example JLC04161H-7628."},
                     "provider": {"type": "string", "enum": providers::FACTORIES, "description": "Whose stackup it is."},
+                    "vias": {"type": "string", "enum": ["filled-capped", "open"], "description": "Also write into the board whether its vias are filled and capped, which vias in solder pads need. Without it that stays as it is. The order has to ask for it too, and it can cost more."},
                     "refresh": {"type": "boolean", "description": "Ask the provider again instead of using answers of the last 7 days."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
@@ -581,7 +596,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "parts_search",
-            description: "Search the JLCPCB assembly catalog by keyword and product attributes. Results are JSON.",
+            description: "Search the JLCPCB assembly catalog by keyword and product attributes. Results are JSON. The catalog does not say whether a value is a typical one or a limit, such as the DC resistance of a coil: compare two parts by their datasheets.",
             input_schema: schema(
                 json!({
                     "supplier": {"type": "string", "description": "jlcpcb"},
@@ -664,7 +679,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "components_show",
-            description: "Print one catalog card from the local database as JSON.",
+            description: "Print one catalog card from the local database as JSON. Its stock and price are of the day `fetchedAt`; parts_search has those of now.",
             input_schema: schema(
                 json!({
                     "part": {"type": "string", "description": "LCSC or PCBWay catalog number, for example C12345."},

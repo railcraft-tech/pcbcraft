@@ -130,6 +130,8 @@ pub struct Report {
     pub placements: Vec<Placement>,
     pub warnings: Vec<String>,
     pub unmatched: BTreeMap<String, usize>,
+    /// Parts with a footprint of EasyEDA that a common rule would have turned, by rule.
+    pub spared: BTreeMap<String, Vec<String>>,
 }
 
 impl Report {
@@ -144,12 +146,22 @@ impl Report {
         if !self.placements.is_empty() {
             let ruled = self.changes().filter(|part| part.rule.is_some());
             lines.extend(ruled.map(Placement::to_string));
+            lines.extend(self.spared_lines());
             lines.push(self.counts());
             lines.push(
                 "`verbose` names every changed part, and the footprints with no rule.".into(),
             );
         }
         lines.iter().map(|line| format!("{line}\n")).collect()
+    }
+
+    fn spared_lines(&self) -> impl Iterator<Item = String> + '_ {
+        self.spared.iter().map(|(rule, parts)| {
+            format!(
+                "The common rule {rule} leaves out {}: a footprint of EasyEDA lies right already",
+                parts.join(", ")
+            )
+        })
     }
 
     pub fn counts(&self) -> String {
@@ -189,6 +201,9 @@ impl std::fmt::Display for Report {
         }
         for change in self.changes() {
             writeln!(f, "{change}")?;
+        }
+        for line in self.spared_lines() {
+            writeln!(f, "{line}")?;
         }
         writeln!(f, "{}", self.counts())?;
         if !self.unmatched.is_empty() {
@@ -298,6 +313,10 @@ fn correct_row(
         let name = footprint_item(&package);
         let name = if name.is_empty() { "(no name)" } else { name };
         *report.unmatched.entry(name.to_string()).or_insert(0) += 1;
+        if let Some(rule) = db.spared_from(&package).with_context(|| where_.clone())? {
+            let parts = report.spared.entry(rule.to_string()).or_default();
+            parts.push(designator.clone());
+        }
     }
 
     let new_rotation = jlc_rotation(rotation, rule.as_ref().map(|hit| hit.rotation), bottom);
@@ -413,6 +432,22 @@ D1,X,SOT-23,5,6,270.000000,top
         assert_eq!(named(&report.summary()), ["Q1", "D1"]);
         assert!(report.summary().contains("Bottom mirror only: 1."));
         assert_eq!(named(&report.to_string()), ["Q1", "C1", "D1"]);
+    }
+
+    #[test]
+    fn a_footprint_of_easyeda_keeps_its_angle_and_the_report_says_so() {
+        let db = "pattern,rotation\n^DFN-,270\n";
+        let pos = "\
+Ref,Val,Package,PosX,PosY,Rot,Side
+Q1,X,DFN-3L_L1.0-W0.6-P0.65-BR,1,2,0,top
+Q2,X,DFN-8-1EP_3x3mm_P0.5mm,3,4,0,top
+";
+        let (csv, report) = run(db, pos, None);
+        assert!(csv.contains("BR,1,2,0,top"), "{csv}");
+        assert!(csv.contains("0.5mm,3,4,270.000000,top"), "{csv}");
+        let said = "The common rule ^DFN- leaves out Q1: ";
+        assert!(report.summary().contains(said), "{}", report.summary());
+        assert!(report.to_string().contains(said), "{report}");
     }
 
     #[test]

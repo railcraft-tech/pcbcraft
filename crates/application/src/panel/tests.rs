@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use pcbcraft_domain::fab;
 use pcbcraft_domain::geometry::{
-    polygon, rectangle, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape, Source,
+    polygon, rectangle, whole_nm, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape,
+    Source,
 };
 use pcbcraft_domain::panel::{Make, Places, Side};
 use pcbcraft_domain::validate::ViolationItem;
 
 use super::*;
-use crate::ports::{MadePanel, Origin, PanelSource};
+use crate::ports::{MadePanel, Origin, PanelSource, WrittenPanel};
 
 fn shape(source: Source, layer: &str, part: Option<&str>, outline: Outline) -> Shape {
     Shape {
@@ -142,9 +143,12 @@ impl PanelFiles for Fake {
         })
     }
 
-    fn write(&self, output: &Path, _: &MadePanel) -> Result<Vec<PathBuf>> {
-        self.written.fetch_add(1, Ordering::Relaxed);
-        Ok(vec![output.into()])
+    fn write(&self, output: &Path, _: &MadePanel) -> Result<WrittenPanel> {
+        let before = self.written.fetch_add(1, Ordering::Relaxed);
+        Ok(WrittenPanel {
+            files: vec![output.into()],
+            was_other: before > 0,
+        })
     }
 }
 
@@ -239,6 +243,11 @@ fn tabs_keep_away_from_parts_and_most_of_all_from_capacitors() {
     assert_eq!(at(&below, "top"), at(&below, "bottom"));
     assert_eq!(below["fabricator"]["overEdge"][0]["part"], "J1");
     assert_eq!(below["fabricator"]["overEdge"][0]["mm"], 2.0);
+    assert_eq!(below["fabricator"]["breaks"], json!([]));
+    // A little over the edge is no reach, and a tab is no V-cut.
+    let little = of(vec![part("J1", 20.0, 37.02, 6.0)]);
+    assert_eq!(little["fabricator"]["overEdge"], Value::Null);
+    assert_eq!(little["fabricator"]["breaks"], json!([]));
 }
 
 #[test]
@@ -302,6 +311,24 @@ fn holes_go_into_the_board_as_far_as_copper_lets_them() {
     assert_eq!(of(0.4).unwrap().0["tabs"]["holesIntoBoardMm"], 0.2);
     let error = of(0.15).unwrap_err().to_string();
     assert!(error.contains("a track on F.Cu"), "{error}");
+}
+
+#[test]
+fn copper_at_the_limit_of_a_hole_closes_no_place_on_any_board() {
+    for step in 0..50 {
+        let height = whole_nm(40.0 + 0.37 * f64::from(step));
+        let holds = |gap: f64| {
+            let end = whole_nm(height - gap);
+            let track = rectangle(Point::new(20.0, end - 0.1), 38.0, 0.2);
+            let track = shape(Source::Track, "F.Cu", None, track);
+            let files = fake(board(40.0, height, vec![track]));
+            let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+            asked(&files, row, on(&[Side::Top, Side::Bottom]))
+        };
+        let (answer, _) = holds(0.2).unwrap();
+        assert_eq!(answer["tabs"]["holesIntoBoardMm"], 0.0, "{height}");
+        assert!(holds(0.199_998).is_err(), "{height}");
+    }
 }
 
 #[test]
@@ -486,7 +513,9 @@ fn tabs_stand_where_somebody_puts_them() {
     // On copper there is none, and nothing looks for another place.
     let error = of(&[(Side::Left, 20.0), (Side::Right, 20.0)]).unwrap_err();
     assert!(
-        error.contains("no tab of 5 mm fits at the left at 20; in the way: a track on F.Cu"),
+        error.contains(
+            "no tab of 5 mm fits at the left at 20; in the way: a track on F.Cu 0.15 mm too near"
+        ),
         "{error}"
     );
     let error = of(&[(Side::Top, 99.0)]).unwrap_err();
@@ -935,8 +964,10 @@ fn only_what_the_board_does_not_have_is_new() {
         violation("text", Severity::Warning, &["a2"], 27.0),
     ];
     let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let is_old = |answer: &Value| answer["notes"].to_string().contains("is old");
     let (answer, is_good) = asked(&files, row, TabSides::Auto).unwrap();
     assert!(is_good && answer["written"] == true, "{answer}");
+    assert!(!is_old(&answer), "{answer}");
     let new = answer["drc"]["new"].as_array().unwrap();
     assert_eq!(new.len(), 1);
     assert_eq!(new[0]["copies"], json!(["B1", "B2"]));
@@ -958,6 +989,7 @@ fn only_what_the_board_does_not_have_is_new() {
     files.on_panel = vec![violation("unconnected_items", error, &["n3", "n1"], 2.0)];
     let (answer, _) = asked(&files, row, TabSides::Auto).unwrap();
     assert_eq!(answer["drc"]["errors"], 0, "{answer}");
+    assert!(is_old(&answer), "{answer}");
     files
         .on_panel
         .push(violation("unconnected_items", error, &["n2", "n3"], 3.0));

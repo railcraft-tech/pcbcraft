@@ -512,7 +512,9 @@ impl Editor<'_> {
             is_same,
             is_as_large: drawn.is_as_large_as(&new),
             moved_texts: changed_by_hand(&home, library.map(String::as_str))?,
-            settings: match library.filter(|_| !is_same) {
+            // One with another name is another footprint, also when it is drawn the same:
+            // what its old library says was never set by hand.
+            settings: match library.filter(|_| footprint != wanted.footprint) {
                 Some(library) => set_by_hand(&settings, &settings_of(library)?),
                 None => settings,
             },

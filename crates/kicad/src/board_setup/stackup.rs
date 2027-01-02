@@ -208,18 +208,23 @@ const HOLE_ROWS: [&str; 2] = ["capping", "filling"];
 /// The first format of a board file that has these rows.
 const HOLE_ROWS_SINCE: f64 = 20250228.0;
 
-fn has_filled_vias(text: &str) -> Result<bool> {
+/// Whether each of these rows says yes. One that is missing does not.
+fn hole_rows(text: &str) -> Result<[bool; 2]> {
     let setup = root(text)?.child(text, "setup");
-    let is_yes = |name: &str| {
+    Ok(HOLE_ROWS.map(|name| {
         let own = setup.and_then(|own| own.child(text, name));
         own.is_some_and(|own| own.text(text) == format!("({name} yes)"))
-    };
-    Ok(HOLE_ROWS.into_iter().all(is_yes))
+    }))
+}
+
+fn has_filled_vias(text: &str) -> Result<bool> {
+    Ok(hole_rows(text)? == [true; 2])
 }
 
 /// The text of a board that has a setup, with vias that are filled and capped or not.
 fn with_filled_vias(text: &str, wanted: bool) -> Result<String> {
-    if has_filled_vias(text)? == wanted {
+    // A board can have one without the other, and then neither answer is there.
+    if hole_rows(text)? == [wanted; 2] {
         return Ok(text.into());
     }
     let root = root(text)?;
@@ -582,6 +587,21 @@ mod tests {
             let open = with_filled_vias(&filled, false).unwrap();
             assert!(!has_filled_vias(&open).unwrap(), "{open}");
             assert_eq!(open == text, setup == rows, "{open}");
+        }
+    }
+
+    #[test]
+    fn a_board_with_only_one_of_the_two_rows_gets_both_as_they_were_asked_for() {
+        for (capping, filling) in [("no", "yes"), ("yes", "no")] {
+            let rows = format!("\t(setup\n\t\t(capping {capping})\n\t\t(filling {filling})\n\t)\n");
+            let text = new_format(&board(&rows));
+            for (wanted, word) in [(false, "no"), (true, "yes")] {
+                let made = with_filled_vias(&text, wanted).unwrap();
+                for name in HOLE_ROWS {
+                    assert!(made.contains(&format!("({name} {word})")), "{made}");
+                }
+                assert_eq!(has_filled_vias(&made).unwrap(), wanted);
+            }
         }
     }
 

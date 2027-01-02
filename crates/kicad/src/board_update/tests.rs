@@ -496,6 +496,23 @@ fn another_footprint_drops_what_was_set_on_the_pads_of_the_old_one_and_tells_it(
     assert_eq!(told(&part), both);
 }
 
+/// Footprints are often drawn alike and differ in what is set on their pads.
+#[test]
+fn a_footprint_drawn_as_the_old_one_does_not_take_over_what_its_library_said() {
+    let old = LIBRARY.replacen("(uuid \"l7\")", "(clearance 0.2) (uuid \"l7\")", 1);
+    let libraries = [("own:R", old.as_str()), ("own:R2", LIBRARY)];
+    let (board, _) = refreshed(BOARD, "own:R", &libraries, false);
+    assert_eq!(set_on(&board)[1], ["clearance 0.2"]);
+    let (made, part) = refreshed(&board, "own:R2", &libraries, false);
+    assert_eq!(set_on(&made), [[""; 0]; 3], "{made}");
+    assert!(part.settings.is_empty(), "{part:?}");
+    // What somebody set there goes along, because the pads are the same.
+    let own = board.replacen("(clearance 0.2)", "(clearance 0.2) (zone_connect 2)", 1);
+    let (made, part) = refreshed(&own, "own:R2", &libraries, false);
+    assert_eq!(set_on(&made)[1], ["zone_connect 2"], "{made}");
+    assert_eq!(told(&part), ["1 zone_connect solid - true"]);
+}
+
 #[test]
 fn what_somebody_drew_on_a_part_is_named_when_its_footprint_goes() {
     let pin = "\t\t(path \"/r1\")";
@@ -584,6 +601,42 @@ fn a_text_that_somebody_moved_stays_with_another_footprint_of_the_same_size() {
     let unseen = board.replacen("(layer \"B.SilkS\")", "(layer \"B.SilkS\") (hide yes)", 1);
     let (_, part) = refreshed(&unseen, "own:R3", &libraries, false);
     assert!(part.reset_texts.is_empty(), "{part:?}");
+}
+
+/// KiCad turns a text that would stand on its head by half a turn. Then it begins at
+/// its other end, and lies where it was.
+#[test]
+fn a_text_that_kicad_turned_was_not_moved_by_anybody() {
+    let usual = "(at 0 2 0) (layer \"F.Fab\") (uuid \"l2\") (effects (font (size 1 1))";
+    let left = format!("{usual} (justify left)");
+    let library = LIBRARY.replacen(usual, &left, 1);
+    let other = library.replace("(at 0 2 0)", "(at 0 2.5 0)");
+    let other = other.replace("(at -1.5 0)", "(at -1.4 0)");
+    let libraries = [("own:R", library.as_str()), ("own:R2", &other)];
+    // R1 is on the back and turned by 90 degrees. This is how its value lies there.
+    let placed = |turn: &str, side: &str| {
+        let (board, _) = refreshed(BOARD, "own:R", &[("own:R", LIBRARY)], false);
+        let usual = "(at 0 2 90)\n\t\t\t(layer \"B.Fab\")";
+        assert!(board.contains(usual), "{board}");
+        let own = format!(
+            "(at 0 -2 {turn}) (layer \"B.Fab\") (effects (font (size 1 1)) (justify {side} mirror))"
+        );
+        board.replacen(usual, &own, 1)
+    };
+    let value = |board: &str| {
+        let (made, part) = refreshed(board, "own:R2", &libraries, false);
+        assert!(part.reset_texts.is_empty(), "{part:?}");
+        let prints = parse_board(&made).unwrap().prints.into_iter();
+        let mut texts = prints.filter_map(|print| print.text);
+        let value = texts.find(|text| text.field.as_deref() == Some("Value"));
+        let at = value.unwrap().at;
+        [at.x, at.y].map(|own| (own * 1e3).round() / 1e3)
+    };
+    // Where the new footprint has it.
+    assert_eq!(value(&placed("270", "left")), [7.5, 20.0]);
+    assert_eq!(value(&placed("90", "right")), [7.5, 20.0]);
+    // With its old beginning it reaches to the other side, so somebody turned it.
+    assert_eq!(value(&placed("90", "left")), [8.0, 20.0]);
 }
 
 /// Older versions of pcbcraft copied parts from libraries without ids as they

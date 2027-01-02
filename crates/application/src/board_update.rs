@@ -267,19 +267,25 @@ impl Plan {
         let old_variants = old.map(|own| own.name.clone()).collect();
         let exchanged = update.parts.iter().filter(|part| part.is_exchanged);
         let new = update.add.iter().copied();
-        // The old ones tell what somebody changed on the board.
         let old = exchanged.clone();
         let old = old.map(|part| placed.parts[part.placed].footprint.as_str());
         let ids: BTreeSet<&str> = new
             .chain(exchanged.map(|part| part.wanted))
             .map(|index| wanted[index].footprint.as_str())
-            .chain(old.filter(|id| !id.is_empty()))
             .collect();
-        let footprints = if ids.is_empty() {
-            BTreeMap::new()
-        } else {
-            desk.files.footprints(desk.board, &text, &ids)?
+        let old = old.filter(|id| !id.is_empty() && !ids.contains(id));
+        let old: BTreeSet<&str> = old.collect();
+        let load = |ids: &BTreeSet<&str>| match ids.is_empty() {
+            true => Ok(BTreeMap::new()),
+            false => desk.files.footprints(desk.board, &text, ids),
         };
+        let mut footprints = load(&ids)?;
+        // The old ones only tell what somebody changed on the board, so one that cannot
+        // be read is as one that no library has.
+        footprints.extend(load(&old).unwrap_or_else(|_| {
+            let one_by_one = old.iter().filter_map(|id| load(&[*id].into()).ok());
+            one_by_one.flatten().collect()
+        }));
         Ok(Self {
             text,
             placed,
@@ -766,6 +772,8 @@ mod tests {
         missing: Option<&'static str>,
         /// A footprint that no library has.
         gone: &'static str,
+        /// A footprint whose file is damaged.
+        damaged: &'static str,
         is_only_on_board: bool,
         copper: BTreeMap<String, Copper>,
         geometry: BoardGeometry,
@@ -901,6 +909,13 @@ mod tests {
         project.gone = "own:New";
         let told = project.update(|request| request.apply = false).unwrap();
         assert_eq!(told["problems"], json!(["R1: gone"]), "{told}");
+        // Nor does its file have to be in order. That of the new one has to.
+        (project.gone, project.damaged) = ("", "own:R");
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["problems"], json!([]), "{told}");
+        project.damaged = "own:New";
+        let refused = project.update(|request| request.apply = false).unwrap_err();
+        assert_eq!(refused.to_string(), "own:New ends too early");
     }
 
     #[test]
@@ -989,6 +1004,11 @@ mod tests {
             _: &str,
             ids: &BTreeSet<&str>,
         ) -> Result<BTreeMap<String, FoundFootprint>> {
+            ensure!(
+                !ids.contains(self.damaged),
+                "{} ends too early",
+                self.damaged
+            );
             let own = Definition {
                 text: String::new(),
                 original: String::new(),

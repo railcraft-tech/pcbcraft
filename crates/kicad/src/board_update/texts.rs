@@ -9,7 +9,7 @@ use super::footprint::{property, set_property, with_missing_ids};
 use super::placed::FILTERS;
 use crate::draft::mm;
 use crate::form::{Edits, Form};
-use crate::geometry::hidden;
+use crate::geometry::{hidden, stays_upright};
 use crate::net::{parse_sexp, SExpr};
 use crate::print::set_hidden;
 
@@ -126,13 +126,27 @@ pub(super) fn reset_texts(new: &str, old: &str, names: &BTreeSet<String>) -> Res
 /// Whether two fields have the same place, layer, and letters. What only one of
 /// them says is not compared.
 fn looks_alike(one: &str, own: Form, other: &str, usual: Form) -> Result<bool> {
+    let turn = |text: &str, field: Form| {
+        let at = field.child(text, "at");
+        let angle = at.and_then(|at| at.numbers(text).get(2).copied());
+        angle.unwrap_or_default()
+    };
+    let half = (turn(one, own) - turn(other, usual) - 180.0).rem_euclid(360.0);
+    let is_half = half.min(360.0 - half) <= SAME;
+    // KiCad turns a text that would stand on its head by half a turn, and then it
+    // begins at its other end.
+    let is_turned = is_half && stays_upright(&parse_sexp(own.text(one))?);
     for look in LOOK {
         let (Some(own), Some(usual)) = (own.child(one, look), usual.child(other, look)) else {
             continue;
         };
         let is_same = match look {
-            "at" => is_same_place(&own.numbers(one), &usual.numbers(other)),
-            _ => is_same(&parse_sexp(own.text(one))?, &parse_sexp(usual.text(other))?),
+            "at" => is_same_place(&own.numbers(one), &usual.numbers(other), is_turned),
+            _ => {
+                let own = parse_sexp(own.text(one))?;
+                let own = if is_turned { from_other_end(own) } else { own };
+                is_same(&own, &parse_sexp(usual.text(other))?)
+            }
         };
         if !is_same {
             return Ok(false);
@@ -141,14 +155,35 @@ fn looks_alike(one: &str, own: Form, other: &str, usual: Form) -> Result<bool> {
     Ok(true)
 }
 
-/// The angle can be missing, and a full turn changes nothing.
-fn is_same_place(one: &[f64], other: &[f64]) -> bool {
+/// What a text says of its look, with the alignment of one that is turned by half.
+fn from_other_end(look: SExpr) -> SExpr {
+    let SExpr::List(items) = look else {
+        return look;
+    };
+    let is_justify = matches!(items.first(), Some(SExpr::Atom(own)) if own == "justify");
+    let items = items.into_iter().map(|own| match own {
+        SExpr::Atom(word) if is_justify => SExpr::Atom(match word.as_str() {
+            "left" => "right".into(),
+            "right" => "left".into(),
+            "top" => "bottom".into(),
+            "bottom" => "top".into(),
+            _ => word,
+        }),
+        own => from_other_end(own),
+    });
+    SExpr::List(items.collect())
+}
+
+/// The angle can be missing, and a full turn changes nothing. Nor does half a turn of
+/// a text that `is_turned` by KiCad.
+fn is_same_place(one: &[f64], other: &[f64], is_turned: bool) -> bool {
     let apart = |index: usize| {
         let of = |place: &[f64]| place.get(index).copied().unwrap_or(0.0);
         of(one) - of(other)
     };
     let turn = apart(2).rem_euclid(360.0);
-    apart(0).abs() <= SAME && apart(1).abs() <= SAME && turn.min(360.0 - turn) <= SAME
+    let is_same_way = is_turned || turn.min(360.0 - turn) <= SAME;
+    apart(0).abs() <= SAME && apart(1).abs() <= SAME && is_same_way
 }
 
 /// The same words, and numbers that differ only by how they are rounded.

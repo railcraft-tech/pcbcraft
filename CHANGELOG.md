@@ -2,6 +2,32 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## 2027-01-02
+
+What the [review of plan 023](context/plans/023-the-journal-of-the-decoder.md#the-review-of-the-pull-request) found.
+
+### Changed
+
+- `Simulation`, `PortImmunity`, and `FrequencyResponse` judge `min` and `max` of a limit each by itself. When different cases of a range miss them, both are named.
+- `Simulation` and `PortImmunity` let each clamp go on by itself beyond its datasheet, in every mixture of up to 4 of them. Before, all went on in the same way, and a limit could pass that one clamp alone breaks. For more than 4 a limit that seems to hold has no result.
+- A limit that holds, and that one of these clamps leaves open, names the case in its warning.
+- `CplRotation` reads the plus that is drawn beside a pad, and takes a mark for the cathode on diodes only, also on those called `TVS1`, `ZD1`, or `DS1`. An electrolytic capacitor that lies right is no longer to be turned.
+- `impedance`, `gain`, and `FrequencyResponse` say when a capacitor has a higher voltage than the last one of its `keeps`.
+- The scripts that simulate stop when a part that you name is not fitted.
+
+### Fixed
+
+- `PortImmunity` counted a current that flows all the time as a share of the pulse, so a diode far from the port could take 100 %.
+- Three or more capacitors with a curve as `keeps` and `esr: 0` on one net did not come to an end.
+- A limit of 0 was never the worst case of a range.
+- `EMCValidator` read the `10u` of a coil as 10 µΩ and took it for a wire, or for a shield that lies on ground.
+- `unroute` took a track away whose round end still touches another pad or track, and kept a blind via for a pour that it does not reach.
+- `find_place` with `reach` took another pad of the same part for the rest of its net.
+- `stackup apply --vias open` left a board as it was that had only one of the two rows for filled and capped vias.
+- `kicad update-pcb`: a footprint file that cannot be read no longer stops an update that replaces this footprint. A new footprint that is drawn like the old one does not take over the settings of the old library. A text that KiCad turned by half a turn does not count as moved by hand.
+- The box of a text knows italic letters, and no longer takes the letters of a font of the system for those of KiCad. `covers` counts the lines of its own part also after a second change to a text that was moved.
+- `d.summary()` takes much less time for a draft with many nets.
+
 ## 2027-01-01
 
 Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among others.

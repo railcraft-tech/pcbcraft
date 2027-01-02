@@ -281,16 +281,20 @@ impl Circuit {
         self.left_out.push(self.parts.remove(index).name);
     }
 
-    /// The same with another course of every clamp beyond what is known of it.
-    pub fn with_clamps(&self, beyond: Beyond) -> Self {
+    /// The same with another course of these clamps beyond what is known of them.
+    pub fn with_clamps(&self, ways: &[(String, Beyond)]) -> Self {
         let mut own = self.clone();
         for part in &mut own.parts {
-            if let Element::Diode(Diode {
-                breakdown: Some(breakdown),
-                ..
-            }) = &mut part.element
+            let way = ways.iter().find(|(name, _)| *name == part.name);
+            if let (
+                Some((_, beyond)),
+                Element::Diode(Diode {
+                    breakdown: Some(breakdown),
+                    ..
+                }),
+            ) = (way, &mut part.element)
             {
-                breakdown.beyond = beyond;
+                breakdown.beyond = *beyond;
             }
         }
         own

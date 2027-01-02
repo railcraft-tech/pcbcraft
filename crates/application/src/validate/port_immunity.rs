@@ -341,7 +341,7 @@ impl Event {
             let mut told_of = BTreeSet::new();
             for ((name, expected), curves) in self.limits.iter().zip(&mut curves) {
                 let lines = cases.iter();
-                let lines = lines.map(|(case, result)| Ok((case, expected.line(name, result)?)));
+                let lines = lines.map(|(case, result)| Ok((case, expected.bounds(name, result)?)));
                 let lines: Result<Vec<_>> = lines.collect();
                 let Judged { line, shown } = judge(lines.with_context(|| name.clone())?);
                 let (case, result) = &cases[shown];

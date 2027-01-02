@@ -58,11 +58,12 @@ Some values are in no datasheet, such as the inductance of the leads in a packag
 
 **Give a value that you only know from one to another as a range:** `"value": ["0.5nH", "2nH"]`, for a part under `parts` or `schematic`. The circuit is calculated with both ends, and with every combination when several parts have one. Each more of them takes twice as long, and 5 is the most.
 
-**Beyond `clamp_at`** the voltage of a clamp goes on in a straight line. When a calculation gets there, two more follow: with a voltage that stays flat from there on, and with one that rises twice as steeply. This factor of two is a guess of pcbcraft and comes from no standard.
+**Beyond `clamp_at`** the voltage of a clamp goes on in a straight line. When a calculation gets there, more follow: with a voltage that stays flat from there on, and with one that rises twice as steeply. Of several such clamps each goes on in its own way, because the one that gives way takes the current of the others. Every mixture is calculated for up to 4 clamps, which is 16 calculations more. With more of them only two are, all flat and all steep, and a limit that holds in these has no result. The factor of two is a guess of pcbcraft and comes from no standard.
 
 | The limit | The line |
 |---|---|
 | holds in every case | passes. With a range it shows the case that comes closest to the limit, and a note names it |
+| holds, but one of these clamps leaves it open | is a warning. It begins with the case, such as `with D1 twice as steep beyond the datasheet`, and mostly says that the calculation ends too early: take a longer `time` |
 | is missed in every case | fails |
 | holds in some and is missed in others | has [no result](../tests.md#a-test-without-a-result), which counts as failed. It names a case of each kind, and what would settle it: the values of the ranges, or a point of the datasheet at a larger current |
 
@@ -70,6 +71,8 @@ Some values are in no datasheet, such as the inductance of the leads in a packag
 ✗ PortImmunity.esd 4 kV at J5.22
   4 kV: nobody knows: I(bridge down) is 6.1 A at 1.1 ns, above 4 A with leads 2nH, but not with leads 0.5nH. So the values that are given as a range decide: find them out, or change the circuit
 ```
+
+`min` and `max` of one limit are judged each by itself, because the one can depend on something else than the other. So a supply of 4 V to 6 V that has to be between 4.5 V and 5.5 V gives two lines.
 
 A range has to hold all that the value can be, and no more. A wide one finds nothing out.
 

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::arguments::amount;
+use super::measure::curve_notes_at_rest;
 use super::Circuit;
 use crate::ports::{CircuitSimulator, ProgramMissing};
 
@@ -156,7 +157,8 @@ impl Circuit {
     }
 
     /// What an answer over frequency does not know of capacitors with a share for each
-    /// voltage: one without a voltage counts in full.
+    /// voltage: one without a voltage counts in full, and one beyond its last point as
+    /// it is there.
     pub fn bias_notes(
         &self,
         simulator: &dyn CircuitSimulator,
@@ -169,7 +171,8 @@ impl Circuit {
         let names = self.model.without_bias(&plot)?.join(", ");
         let note = (!names.is_empty())
             .then(|| format!("no voltage across it at rest, so all of its capacitance: {names}"));
-        Ok(note.into_iter().collect())
+        let beyond = curve_notes_at_rest(self.model.bias_beyond_the_curve(&plot)?);
+        Ok(note.into_iter().chain(beyond).collect())
     }
 
     /// The impedance that something sees between two nets.

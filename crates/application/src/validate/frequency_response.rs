@@ -14,9 +14,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::cases::{judge, Case, Judged};
-use super::limits::{limit_schema, Limits, Reading};
+use super::limits::{limit_schema, Bound, Limits, Reading};
 use super::scheduler::TestContext;
-use super::validator::{spec_schema, Job, Line, ValidatorInterface};
+use super::validator::{spec_schema, Job, ValidatorInterface};
 use crate::circuit::arguments::amount;
 use crate::circuit::spec::{with_circuit, CircuitSpec, Named};
 use crate::circuit::{decibels, Circuit, Question, SweepArgs, TEST_LIMIT};
@@ -176,8 +176,8 @@ impl ValidatorInterface for FrequencyResponse {
                     let cases: Vec<Case> = cases.collect();
                     let lines = cases.iter().zip(corners.iter()).map(|(case, own)| {
                         let (circuit, product) = (&own.circuit, ctx.product);
-                        let line = expected.line(&name, circuit, points, product, ctx.simulator);
-                        Ok((case, line?))
+                        let own = expected.bounds(&name, circuit, points, product, ctx.simulator);
+                        Ok((case, own?))
                     });
                     let lines: Result<Vec<_>> = lines.collect();
                     let Judged { mut line, shown } = judge(lines.with_context(|| name)?);
@@ -221,14 +221,15 @@ impl Spec {
 }
 
 impl Expected {
-    fn line(
+    /// A line for each limit.
+    fn bounds(
         &self,
         name: &str,
         circuit: &Circuit,
         points: u32,
         product: &Product,
         simulator: &dyn CircuitSimulator,
-    ) -> Result<Line> {
+    ) -> Result<Vec<Bound>> {
         let sweep = SweepArgs::new(self.from.clone(), self.to.clone(), points).sweep()?;
         let other = match self.without.is_empty() {
             true => None,
@@ -255,15 +256,15 @@ impl Expected {
         });
         let (short, sentence) = self.what();
         let name = format!("{name} {short}");
-        let line = self.limits.line(&name, &sentence, self.unit(), extremes)?;
-        let chart = self.chart(&line.name, &short, &response, harmonics.as_ref())?;
+        let mut bounds = (self.limits).bounds(&name, &sentence, self.unit(), extremes)?;
         let note = self.harmonics_of.as_ref().zip(of);
         let note = note.map(|(value, of)| harmonics_note(value, &of));
-        Ok(Line {
-            charts: chart.into_iter().collect(),
-            notes: note.into_iter().chain(line.notes).collect(),
-            ..line
-        })
+        for Bound { line, .. } in &mut bounds {
+            let chart = self.chart(&line.name, &short, &response, harmonics.as_ref())?;
+            line.charts.extend(chart);
+            line.notes.extend(note.clone());
+        }
+        Ok(bounds)
     }
 
     /// The whole answer, and the part of it that counts when only harmonics do.
@@ -418,7 +419,7 @@ mod tests {
 
     use pcbcraft_domain::circuit::RawPlot;
 
-    use super::super::validator::compiled;
+    use super::super::validator::{compiled, Line};
     use super::*;
     use crate::ports::TestStatus;
 
@@ -495,7 +496,10 @@ mod tests {
         let circuit = spec.circuit.circuit(&NetGraph::default())?;
         let expect = spec.expect.iter();
         expect
-            .map(|(name, own)| own.line(name, &circuit, POINTS, product, &simulator))
+            .map(|(name, own)| {
+                let bounds = own.bounds(name, &circuit, POINTS, product, &simulator)?;
+                Ok(judge(vec![(&Case::corner(""), bounds)]).line)
+            })
             .collect()
     }
 

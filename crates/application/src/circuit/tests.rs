@@ -335,6 +335,11 @@ fn an_answer_over_frequency_names_a_capacitor_without_a_voltage() {
         at_rest(24.0),
         ["no voltage across it at rest, so all of its capacitance: C2"]
     );
+    // C1 has 24 V, and C2 30 V.
+    assert_eq!(
+        at_rest(-6.0),
+        ["the voltage at rest is beyond the 24 V up to which the capacitance is known: C2. From there on it does not fall here, so there may be less of it"]
+    );
 }
 
 #[test]

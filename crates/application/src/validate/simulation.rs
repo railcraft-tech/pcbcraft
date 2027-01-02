@@ -93,7 +93,7 @@ impl Spec {
         let notes = self.circuit.notes(&corners[0].circuit);
         let judged = |name: &str, expected: &Expected| {
             let own = cases.iter();
-            let own = own.map(|(case, result)| Ok((case, expected.line(name, result)?)));
+            let own = own.map(|(case, result)| Ok((case, expected.bounds(name, result)?)));
             let Judged { mut line, shown } = judge(own.collect::<Result<_>>()?);
             let (case, result) = &cases[shown];
             let run = (case.name().to_string(), result);

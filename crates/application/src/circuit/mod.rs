@@ -345,10 +345,10 @@ impl Circuit {
         Ok(own)
     }
 
-    /// The same with another course of its clamps beyond their datasheets.
-    pub(crate) fn with_clamps(&self, beyond: Beyond) -> Self {
+    /// The same with another course of these clamps beyond their datasheets.
+    pub(crate) fn with_clamps(&self, ways: &[(String, Beyond)]) -> Self {
         Self {
-            model: self.model.with_clamps(beyond),
+            model: self.model.with_clamps(ways),
             given: self.given.clone(),
         }
     }

@@ -253,6 +253,9 @@ fn write_part(
             start,
         } => {
             let mut at = m;
+            // Several voltages that depend on a charge, each behind next to nothing, are
+            // more than ngspice solves. Without the resistor it does.
+            let esr = esr.filter(|ohms| *ohms > 0.0 || curve.is_none());
             if let Some(ohms) = esr {
                 line(
                     text,
@@ -620,7 +623,8 @@ mod tests {
         diode.breakdown.as_mut().unwrap().known_to = Some(4.0);
         assert_eq!(written(&diode), text);
         let leak = part("R1", ["A", "GND"], resistor(1e6));
-        let own = circuit(vec![clamp(&diode), leak]).with_clamps(Beyond::Steep);
+        let own = circuit(vec![clamp(&diode), leak])
+            .with_clamps(&[("D1".into(), Beyond::Steep), ("R1".into(), Beyond::Flat)]);
         let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
         for wanted in [
             "b1 n2 m1 I = v(n2,m1) > 2.6e1 ? (v(n2,m1) > 2.8e1 ? (v(n2,m1) - 2.8e1) / 1e0 + 4e0 : (v(n2,m1) - 2.6e1) / 5e-1)",

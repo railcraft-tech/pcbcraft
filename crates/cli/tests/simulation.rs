@@ -238,6 +238,22 @@ fn ngspice_disturbs_a_port() {
         "{peaks:?}"
     );
 
+    // What a clamp carries without the pulse is no part of its charge: 5 V over 1 Ω.
+    let apart = json!({
+        "project": "board.kicad_pro",
+        "port": { "pin": "R2.2" },
+        "parts": {
+            "load": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": 50 },
+            "rail": { "kind": "voltage", "nets": ["5V_OUT", "GND"], "value": 5 },
+            "limit": { "kind": "resistor", "nets": ["5V_OUT", "led"], "value": 1 },
+            "led": { "kind": "diode", "nets": ["led", "GND"], "forward": 0.9, "at": 1 }
+        },
+        "events": { "touch": { "kind": "esd", "level": "4kV" } },
+        "expect": { "pin": { "signal": "GPIO1", "max": "1V" } }
+    });
+    let own = notes(&apart);
+    assert!(!own.contains("led takes 1"), "{own}");
+
     // The generators alone: open, shorted, and with both signs.
     let alone = |ohms: Value, event: Value, limit: Value| {
         let (_, report) = run(&json!({
@@ -405,6 +421,123 @@ fn ngspice_says_when_a_limit_depends_on_what_nobody_knows() {
         is_open && text.contains("given as a range decide"),
         "{text}"
     );
+}
+
+/// Run with `make test-spice`. 6 A into two clamps of 5 V and 1 Ω, and 4 V and 2 Ω,
+/// whose datasheets end at 1 A: the first takes 3.67 A when both go on in a straight
+/// line, and 5 A when only its own voltage stays flat.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_tries_clamps_beyond_their_datasheets_in_every_mixture() {
+    let project = Project::new("mixture");
+    let clamp = |breakdown: u32| {
+        json!({ "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1,
+                "breakdown": breakdown, "clamp": 6, "clamp_at": 1 })
+    };
+    let run = |limit: &str| {
+        let (_, report) = project.run_as(
+            "Simulation",
+            json!({
+                "project": "board.kicad_pro",
+                "parts": {
+                    "pulse": { "kind": "current", "nets": ["GND", "GPIO1"], "step": [0, 6], "at": "1us", "rise": "1us" },
+                    "bleed": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "100kΩ" },
+                    "D1": clamp(5),
+                    "D2": clamp(4)
+                },
+                "time": "10us",
+                "expect": { "share": { "signal": "I(D1)", "min": limit } }
+            }),
+        );
+        (report["tests"][0].clone(), report["findings"].to_string())
+    };
+    let (open, text) = run("-4A");
+    assert_eq!(open["noResult"], true, "{text}");
+    assert!(text.contains("with D1 flat and D2"), "{text}");
+    let (held, text) = run("-7A");
+    assert_eq!(held["status"], "passed", "{held} {text}");
+}
+
+/// Run with `make test-spice`. A limit says what it found by itself, and nobody knows
+/// more of a clamp than that its voltage still rises.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_judges_every_limit_and_every_trial_by_itself() {
+    let project = Project::new("by-itself");
+    let run = |parts: Value, time: &str, expect: Value| {
+        let (code, report) = project.run_as(
+            "Simulation",
+            json!({ "project": "board.kicad_pro", "parts": parts, "time": time, "expect": expect }),
+        );
+        (code, report["tests"][0].clone(), report["findings"].clone())
+    };
+    // A supply of 4 V to 6 V misses one of the limits at each end.
+    let (_, test, findings) = run(
+        json!({
+            "supply": { "kind": "voltage", "nets": ["GPIO1", "GND"], "value": [4, 6] },
+            "load": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "1kΩ" }
+        }),
+        "1ms",
+        json!({ "rail": { "signal": "GPIO1", "min": "4.5V", "max": "5.5V" } }),
+    );
+    let text = findings.to_string();
+    assert_eq!(test["noResult"], true, "{test}");
+    assert!(
+        text.contains("below 4.5 V") && text.contains("above 5.5 V"),
+        "{text}"
+    );
+
+    // 20 A into a clamp of 10 V and 0.2 Ω up to 10 A, beside 1 mF.
+    let (code, test, findings) = run(
+        json!({
+            "pulse": { "kind": "current", "nets": ["GND", "GPIO1"], "step": [0, 20], "at": "1us", "rise": "1us" },
+            "bleed": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "10kΩ" },
+            "hold": { "kind": "capacitor", "nets": ["GPIO1", "GND"], "value": "1mF", "esr": 0 },
+            "tvs": { "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 10, "clamp": 12, "clamp_at": 10 }
+        }),
+        "1.15ms",
+        json!({ "pin": { "signal": "GPIO1", "max": "15V" } }),
+    );
+    assert_eq!(code, Some(0), "{test}");
+    assert!(
+        findings
+            .to_string()
+            .contains("with tvs twice as steep beyond the datasheet: "),
+        "{test} {findings}"
+    );
+}
+
+/// Run with `make test-spice`. Nothing but the capacitors gives the net a voltage at
+/// the first moment, and they have no resistance.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_takes_any_number_of_capacitors_with_a_curve() {
+    let project = Project::new("curves");
+    let hold = json!({ "kind": "capacitor", "nets": ["GPIO1", "GND"], "value": "10uF", "esr": 0,
+                       "keeps": { "0V": 1, "10V": 0.5 } });
+    let mut parts = json!({
+        "supply": { "kind": "voltage", "nets": ["in", "GND"], "step": [0, 5], "at": "1us", "rise": "1us" },
+        "wire": { "kind": "resistor", "nets": ["in", "GPIO1"], "value": "1Ω" }
+    });
+    for name in ["Ca", "Cb", "Cc", "Cd"] {
+        parts[name] = hold.clone();
+    }
+    let started = std::time::Instant::now();
+    let (code, report) = project.run_as(
+        "Simulation",
+        json!({
+            "project": "board.kicad_pro",
+            "parts": parts,
+            "time": "41us",
+            "expect": { "rail": { "signal": "GPIO1", "max": "1V", "to": "41us" } }
+        }),
+    );
+    assert!(started.elapsed().as_secs() < 30, "{report}");
+    assert_eq!(code, Some(1), "{report}");
+    // 40 µF alone would be at 3.16 V after one time constant, and with the curve they
+    // hold less.
+    let volts = report["findings"][0]["value"].as_f64().unwrap();
+    assert!((3.2..3.7).contains(&volts), "{report}");
 }
 
 /// Run with `make test-spice`. The filter is that of a review, which calculated

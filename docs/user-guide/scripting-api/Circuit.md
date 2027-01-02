@@ -70,7 +70,7 @@ A ceramic capacitor has 30 to 80 % of its value left at its working voltage, and
 
 `#{ value: "22uF", keeps: #{ "0V": 1, "5V": 0.5, "12V": 0.19, "24V": 0.08 } }`
 
-Between two points the share is on a straight line, and outside of them it stays as at the nearest one. When the voltage goes beyond the last point, a note says so. The sign of the voltage does not matter.
+Between two points the share is on a straight line, and outside of them it stays as at the nearest one. When the voltage goes beyond the last point, a note says so, over time as well as in `impedance` and `gain`. The sign of the voltage does not matter.
 
 The curve is in the datasheet of the exact order code, or on its page at the manufacturer, as "DC bias": it draws the change, so −81 % is a share of 0.19. The voltage rating and "X7R" do not tell it.
 

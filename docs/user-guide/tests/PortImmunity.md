@@ -78,7 +78,7 @@ Above the current `clamp_at` the voltage of a clamp goes on in a straight line, 
   4 kV: input VIN is 47.2 V at 671 ps, above 30 V
 ```
 
-**A clamp that is there may do nothing.** A note says for each pulse which share of its charge each clamp takes, and each other diode that gets 1 % or more. A clamp of 24 V before a chip with diodes of its own gets less than 1 %: the chip conducts long before the clamp does and takes the whole pulse. So put the diodes of the chip into `parts`, or nobody sees it. What is missing to 100 % goes into capacitors and resistors. Charge that flows back counts as well, so several parts together can have more than 100 %.
+**A clamp that is there may do nothing.** A note says for each pulse which share of its charge each clamp takes, and each other diode that gets 1 % or more. What flows through a diode before the pulse is no part of that. A clamp of 24 V before a chip with diodes of its own gets less than 1 %: the chip conducts long before the clamp does and takes the whole pulse. So put the diodes of the chip into `parts`, or nobody sees it. What is missing to 100 % goes into capacitors and resistors. Charge that flows back counts as well, so several parts together can have more than 100 %.
 
 In a [record](../evidence.md) each limit of a voltage or a current has a chart with both signs. That of an `esd` has decades of time, because the peak is over within nanoseconds and the rest takes microseconds.
 

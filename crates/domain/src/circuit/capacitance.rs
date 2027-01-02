@@ -122,6 +122,22 @@ impl Circuit {
     /// Those with a curve that have no voltage across them when everything has come
     /// to rest. `plot` is the answer to [`super::Analysis::Rest`].
     pub fn without_bias(&self, plot: &RawPlot) -> Fallible<Vec<&str>> {
+        let all = self.bias_at_rest(plot)?.into_iter();
+        let none = all.filter(|(.., volts)| *volts < NO_VOLTS);
+        Ok(none.map(|(name, ..)| name).collect())
+    }
+
+    /// Those that have a higher voltage at rest than the last one of their curve,
+    /// each with that last one.
+    pub fn bias_beyond_the_curve(&self, plot: &RawPlot) -> Fallible<Vec<(&str, f64)>> {
+        let all = self.bias_at_rest(plot)?.into_iter();
+        let all = all.map(|(name, curve, volts)| (name, curve.known_to(), volts));
+        let beyond = all.filter(|(_, known, volts)| *volts > known + NO_VOLTS);
+        Ok(beyond.map(|(name, known, _)| (name, known)).collect())
+    }
+
+    /// Those with a curve, and the voltage across each.
+    fn bias_at_rest(&self, plot: &RawPlot) -> Fallible<Vec<(&str, &BiasCurve, f64)>> {
         let nets = self.nets();
         let volts = |net: &str| -> Fallible<f64> {
             let Some(index) = nets
@@ -137,13 +153,11 @@ impl Circuit {
                 None => refuse!("the simulator gave no {name} at rest"),
             }
         };
-        let mut names = Vec::new();
-        for (part, _) in self.biased() {
-            if (volts(&part.nets[0])? - volts(&part.nets[1])?).abs() < NO_VOLTS {
-                names.push(&*part.name);
-            }
-        }
-        Ok(names)
+        let own = self.biased().map(|(part, curve)| {
+            let across = volts(&part.nets[0])? - volts(&part.nets[1])?;
+            Ok((&*part.name, curve, across.abs()))
+        });
+        own.collect()
     }
 }
 
@@ -227,5 +241,8 @@ mod tests {
             ..RawPlot::default()
         };
         assert_eq!(own(20.0).without_bias(&plot).unwrap(), ["C2"]);
+        let beyond = own(20.0);
+        let beyond = beyond.bias_beyond_the_curve(&plot).unwrap();
+        assert!(beyond.is_empty(), "{beyond:?}");
     }
 }

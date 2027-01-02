@@ -342,11 +342,14 @@ impl Transient {
     }
 
     /// The share of the charge of a pulse that goes through each diode, the largest
-    /// first. Charge that flows back counts as well, because a burst brings none
-    /// that stays. Empty when nothing comes in at the port.
+    /// first. What flows before the pulse comes is no part of it. Charge that flows
+    /// back counts as well, because a burst brings none that stays. Empty when nothing
+    /// comes in at the port.
     pub fn shares_of_diodes(&self, port: &str) -> Vec<(&str, &Diode, f64)> {
         let charge = |current: &[f64]| -> f64 {
-            let steps = self.time.windows(2).zip(current.windows(2));
+            let rest = current.first().copied().unwrap_or_default();
+            let change: Vec<f64> = current.iter().map(|own| own - rest).collect();
+            let steps = self.time.windows(2).zip(change.windows(2));
             steps
                 .map(|(time, own)| (time[1] - time[0]) * (own[0].abs() + own[1].abs()) / 2.0)
                 .sum()
@@ -540,10 +543,10 @@ mod tests {
         let names = [
             "time", "v(n2)", "v(n3)", "i(vi1)", "i(vi2)", "i(vi3)", "i(vi4)", "i(vi5)",
         ];
-        let flat = |own: f64| vec![own, own];
-        let result = |amperes: [f64; 5]| {
-            let mut real = vec![vec![0.0, 1.0], flat(1.0), flat(1.0)];
-            real.extend(amperes.map(flat));
+        let from = |rest: [f64; 5], amperes: [f64; 5]| {
+            let mut real = vec![vec![0.0, 1.0], vec![1.0; 2], vec![1.0; 2]];
+            let both = rest.into_iter().zip(amperes);
+            real.extend(both.map(|(rest, own)| vec![rest, rest + own]));
             let plot = RawPlot {
                 names: names.map(String::from).into(),
                 real,
@@ -551,11 +554,17 @@ mod tests {
             };
             Transient::new(own.clone(), plot, 1.0).unwrap()
         };
+        let result = |amperes| from([0.0; 5], amperes);
         // 10 A less the 2 A that stay in the generator. The supply is no pulse.
         let some = result([10.0, 2.0, 5.0, -0.4, 6.0]);
         let shares = some.shares_of_diodes("A");
         let shares: Vec<_> = shares.iter().map(|(name, _, own)| (*name, *own)).collect();
         assert_eq!(shares, [("bridge", 0.75), ("clamp", 0.05)]);
+        // 5 A went through the bridge before, and go on.
+        let steady = from([0.0, 0.0, 0.0, 0.0, 5.0], [10.0, 2.0, 5.0, -0.4, 0.0]);
+        let shares = steady.shares_of_diodes("A");
+        let shares: Vec<_> = shares.iter().map(|(name, _, own)| (*name, *own)).collect();
+        assert_eq!(shares, [("clamp", 0.05), ("bridge", 0.0)]);
         assert!(result([0.0; 5]).shares_of_diodes("A").is_empty());
     }
 

@@ -45,6 +45,11 @@ fn is_diode_footprint(name: &str) -> bool {
     ["D_", "LED_"].iter().any(|start| name.starts_with(start))
 }
 
+/// Whether references with these letters are those of diodes.
+pub fn is_called_diode(letters: &str) -> bool {
+    ["D", "LED", "TVS", "ZD", "DZ"].contains(&letters)
+}
+
 /// Whether a part with two pins is a diode, by all that is known of it.
 pub fn is_diode<'a>(
     reference: &str,
@@ -53,7 +58,7 @@ pub fn is_diode<'a>(
 ) -> bool {
     let letters = reference.trim_end_matches(|own: char| !own.is_ascii_alphabetic());
     let mut names = pin_names.into_iter().map(str::to_uppercase);
-    ["D", "LED"].contains(&letters)
+    is_called_diode(letters)
         || is_diode_footprint(footprint.rsplit(':').next().unwrap_or_default())
         || names.any(|name| ["A", "K", "ANODE", "CATHODE"].contains(&name.as_str()))
 }
@@ -86,6 +91,7 @@ mod tests {
     fn a_diode_is_known_by_its_reference_its_footprint_or_its_pins() {
         assert!(is_diode("D5", "", []));
         assert!(is_diode("LED1", "", []));
+        assert!(is_diode("TVS1", "", ["+", "-"]) && is_diode("ZD1", "", ["1", "2"]));
         assert!(is_diode("X1", "LED_SMD:LED_0603_1608Metric", []));
         assert!(is_diode("X1", "", ["1", "K"]));
         assert!(!is_diode("DS1", "", ["+", "-"]));

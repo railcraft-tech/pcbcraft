@@ -28,7 +28,7 @@ Your own [corrections](../exporting.md#correctionsyaml) are read from the file t
 | fails: *mirror image* | The pads fit at no turn, but they do when the footprint is mirrored. pcbcraft saved footprints from EasyEDA like that before 2026-12-22. Download it again, and check what is soldered already |
 | warns: *beside the middle* | The pins lie on their pads, but more than 0.2 mm off |
 | warns: *pin 1 on pad 2* | The pins lie on the pads, but the two drawings number them in another way. Compare the numbers with the datasheet. For a header and for an array of resistors this is often no mistake |
-| warns: *marks one of the two pads* | Nothing says which end is which. Compare the polarity with the datasheet |
+| warns: *marks one of the two pads* | Only one of the two drawings says which end is which, or each says it in a way that the other does not have. Compare the polarity with the datasheet |
 | warns: *lie on no pad* | Probably another package |
 | `corrections` warns: *not used* | A `corrections.yaml` lies beside the project, and neither `pcbcraft.yaml` nor `local` names it |
 | warns: *no drawing* | EasyEDA has none for this number. Look at the part in the assembly preview of JLCPCB |
@@ -36,7 +36,7 @@ Your own [corrections](../exporting.md#correctionsyaml) are read from the file t
 
 A pin is on its pad when the middle of one lies on the other. So a pad that you drew longer, or some tenths of a millimetre off, is right, and a package with another pitch is not.
 
-A part with two pads fits in two ways, and the numbers do not help: which end of a diode is number 1 differs from one library to the next. Here the names of the pins count, such as `K` and `A` or `+` and `-`. Where they are numbers, a footprint named as in KiCad's libraries says it: pad 1 is the cathode of a `D_…` and an `LED_…`, and the plus of a `CP_…`. Otherwise the dot or the bar on the silkscreen counts. So a coil with its dot at the wrong end is found although both numbers are right.
+A part with two pads fits in two ways, and the numbers do not help: which end of a diode is number 1 differs from one library to the next. Here the names of the pins count, such as `K` and `A` or `+` and `-`. Where they are numbers, a footprint named as in KiCad's libraries says it: pad 1 is the cathode of a `D_…` and an `LED_…`, and the plus of a `CP_…`. A plus of two lines that cross on the silkscreen says it too. Otherwise the dot or the bar there counts, and on a diode it is at the cathode: a part is one when its reference is `D`, `LED`, `TVS`, `ZD`, or `DZ` with a number, or when EasyEDA calls it so. On other parts nobody knows which pole such a mark is at, so it is only compared with another mark. So a coil with its dot at the wrong end is found although both numbers are right.
 
 [Spare parts](../parts.md#spare-parts) are held against the pads too: *spare part of SW1*. A rule with `lcsc` turns only the spare part, and leaves the first one as it is.
 

@@ -96,12 +96,19 @@ fn in_use(s, refs, ground, real, esl, volts) {
     #{ circuit: c, assumed: assumed, guessed: guessed }
 }
 
+// Stops at a part that somebody named and nobody solders: it clamps and joins nothing.
+fn fitted(s, name) {
+    let part = s.parts.find(|own| own.ref == name);
+    if part != () && part.dnp { throw `${name} is not fitted (DNP), so nothing goes through it. Leave it out, or take the variant that has it`; }
+}
+
 // The circuit with clamps, and how far each of them is from the ground plane, in
 // nanohenries: by the board, or `nh` of the clamp. `nets` are those that one can be
 // on.
 fn with_clamps(c, s, clamps, nets, zero) {
     let returns = #{};
     for name in clamps.keys() {
+        fitted(s, name);
         let pins = s.pins(name);
         let foot = pins.filter(|pin| pin.net == zero);
         let line = pins.filter(|pin| pin.net in nets);
@@ -150,6 +157,7 @@ fn way(s, net, through, zero) {
     let nets = [net];
     let links = [];
     let waiting = through.keys();
+    for name in waiting { fitted(s, name); }
     while waiting.len() > 0 {
         let here = nets[-1];
         let next = waiting.find(|name| here in (ends(s, name, zero) ?? []));
@@ -211,6 +219,7 @@ fn listed(names) {
 
 // The two nets of a coil, by full name: the one it was asked about, and the other.
 fn sides(s, coil, net) {
+    fitted(s, coil);
     let own = s.net(net).net;
     let ends = s.pins(coil).map(|pin| pin.net);
     if ends.len() != 2 || !(own in ends) { throw `${coil} is between ${ends}, and not on ${own}`; }

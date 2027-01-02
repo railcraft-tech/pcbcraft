@@ -47,6 +47,7 @@ let zero = s.net(ground).net;
 // The parts in the line in any order, each on a net that is known by then.
 let nets = [net];
 let waiting = ARGS.more ?? [];
+for name in waiting { parts::fitted(s, name); }
 while waiting.len() > 0 {
     let next = waiting.filter(|name| s.pins(name).some(|pin| pin.net in nets));
     if next.len() == 0 { throw `${waiting} are on none of the nets ${nets}`; }

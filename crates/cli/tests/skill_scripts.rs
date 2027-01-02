@@ -628,6 +628,27 @@ fn ngspice_looks_at_a_plug_behind_the_fuse_and_the_clamp() {
 
     let error = sheets.run("hot-plug", &["net=+3V3", "volts=5", r#"more=["F1"]"#]);
     assert!(error.unwrap_err().contains("none of the nets"));
+
+    // Nobody solders them, so they neither join nor clamp.
+    let path = sheets.dir.join("power.kicad_sch");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, not_fitted(&text, "U1")).unwrap();
+    let error = sheets.run("hot-plug", &[&more[..], &[clamp]].concat());
+    let error = error.unwrap_err();
+    assert!(error.contains("U1 is not fitted (DNP)"), "{error}");
+    let path = sheets.dir.join("mcu.kicad_sch");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, not_fitted(&text, "F1")).unwrap();
+    let error = sheets.run("hot-plug", &more).unwrap_err();
+    assert!(error.contains("F1 is not fitted (DNP)"), "{error}");
+}
+
+/// A sheet on which this part is marked as not fitted.
+fn not_fitted(sheet: &str, reference: &str) -> String {
+    let of_part = format!("(property \"Reference\" \"{reference}\"");
+    let (before, after) = sheet.split_once(&of_part).unwrap();
+    let (first, last) = before.rsplit_once("(dnp no)").unwrap();
+    format!("{first}(dnp yes){last}{of_part}{after}")
 }
 
 /// Run with `make test-spice`.

@@ -12,7 +12,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::clamps::{clamps_on, Clamp, HOLDS_A_PULSE_FARADS};
-use super::classify::{is_bead, is_choke, is_connector, is_filter, link_of_connector, prefix_is};
+use super::classify::{
+    is_bead, is_choke, is_connector, is_filter, link_of_connector, ohms_of, prefix_is,
+};
 use super::model::{Model, Pad, Part};
 use super::nets::is_ground;
 use super::{finish, object_schema, string_list_schema};
@@ -589,8 +591,8 @@ fn is_bond(model: &Model<'_>, part: &Part) -> bool {
         return farads.is_some_and(|own| own + 1e-15 >= BONDS_FARADS);
     }
     if prefix_is(&part.reference, &["R", "RN", "L", "FB"]) {
-        let ohms = read_written(model.value(part), Unit::Ohm);
-        return ohms.is_ok_and(|own| own <= BONDS_OHMS);
+        let ohms = ohms_of(&part.reference, model.value(part));
+        return ohms.is_some_and(|own| own <= BONDS_OHMS);
     }
     !prefix_is(&part.reference, &["D", "RV"]) && !is_filter(part)
 }
@@ -1022,7 +1024,14 @@ mod tests {
             cable: Some(5.0),
             is_shielded: true,
         };
-        let values = [("C1", "4.7nF"), ("C2", "100pF"), ("R1", "1M"), ("R2", "0R")];
+        let values = [
+            ("C1", "4.7nF"),
+            ("C2", "100pF"),
+            ("R1", "1M"),
+            ("R2", "0R"),
+            ("L1", "10u"),
+            ("L2", "0R"),
+        ];
         let design = design(&[("J1", shielded)], &values);
         let with = |shield: &str, more: &[(&str, &[&str])]| {
             let mut own = board(&[&[("J1", &["SIG", "GND"] as &[&str])], more].concat());
@@ -1046,9 +1055,12 @@ mod tests {
             let parts: Vec<(&str, &[&str])> = parts.iter().map(|own| (*own, nets)).collect();
             with("SHIELD", &parts)
         };
-        for parts in [&["C1"] as &[&str], &["R1", "C1"], &["R2"]] {
+        for parts in [&["C1"] as &[&str], &["R1", "C1"], &["R2"], &["L2"]] {
             assert_eq!(through(parts).status, TestStatus::Passed, "{parts:?}");
         }
+        // A coil of 10 µH is no bond of 10 µΩ.
+        let coil = through(&["L1"]).texts().join("\n");
+        assert!(coil.contains("only through L1 (10u)"), "{coil}");
         assert_eq!(
             through(&["R1", "C2"]).texts(),
             ["the shield of J1 reaches ground only through C2 (100pF) and R1 (1M): for radio frequency it needs ground itself, or 1 nF or more"]

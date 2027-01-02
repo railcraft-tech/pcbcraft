@@ -113,7 +113,27 @@ pub(super) fn is_choke(part: &Part) -> bool {
 const JUMPER_OHMS: f64 = 1.0;
 
 fn is_jumper(part: &Part) -> bool {
-    read_written(&part.value, Unit::Ohm).is_ok_and(|ohms| ohms < JUMPER_OHMS)
+    ohms_of(&part.reference, &part.value).is_some_and(|ohms| ohms < JUMPER_OHMS)
+}
+
+/// The ohms that a value says. On a resistor a number is enough. The `10u` of a coil
+/// counts in henries, so there it takes the sign of the unit, or a 0.
+pub(super) fn ohms_of(reference: &str, value: &str) -> Option<f64> {
+    let ohms = read_written(value, Unit::Ohm).ok()?;
+    let is_resistor = prefix_is(reference, &["R", "RN"]);
+    (is_resistor || ohms == 0.0 || says_ohms(value)).then_some(ohms)
+}
+
+/// Whether the unit stands in the first word, as in `0R22` and `10mΩ`, or behind it.
+fn says_ohms(value: &str) -> bool {
+    let mut words = value.split_whitespace().map(str::to_lowercase);
+    let has_sign = |word: &str| {
+        word.contains("ohm") || word.contains(['\u{3c9}', '\u{2126}']) || word.contains('r')
+    };
+    let first = words.next().unwrap_or_default();
+    let first = first.split(['/', ';']).next().unwrap_or_default();
+    let next = words.next().unwrap_or_default();
+    has_sign(first) || next.starts_with(char::is_alphabetic) && has_sign(&next)
 }
 
 /// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value and its
@@ -319,6 +339,35 @@ mod tests {
             assert!(is_filter(&part("FB1", "Inductor_SMD:L_0603", value)));
         }
         assert!(is_filter(&part("D1", "Diode_SMD:D_TVS", "0")));
+    }
+
+    #[test]
+    fn the_number_of_a_coil_counts_in_henries() {
+        for (reference, value, ohms) in [
+            ("L1", "10u", None),
+            ("L1", "51u", None),
+            ("L1", "100n", None),
+            ("FB1", "2.2uH", None),
+            ("L1", "0", Some(0.0)),
+            ("L1", "0R", Some(0.0)),
+            ("FB1", "0R22", Some(0.22)),
+            ("FB1", "10mΩ", Some(0.01)),
+            ("FB1", "10 mOhm", Some(0.01)),
+            ("FB1", "600R/2A", Some(600.0)),
+            ("R1", "0.1", Some(0.1)),
+            ("R1", "10m", Some(0.01)),
+        ] {
+            let own = ohms_of(reference, value);
+            let is_it = match (own, ohms) {
+                (Some(own), Some(ohms)) => (own - ohms).abs() < 1e-9,
+                (own, ohms) => own == ohms,
+            };
+            assert!(is_it, "{reference} {value}: {own:?}");
+        }
+        // So a coil with such a value is no wire.
+        for value in ["10u", "100n"] {
+            assert!(!is_jumper(&part("L1", "Inductor_SMD:L_0603", value)));
+        }
     }
 
     #[test]
